@@ -1,0 +1,4 @@
+Django>=5.2,<6.0          # LTS, soporte hasta abril 2028
+psycopg[binary]>=3.2      # driver PostgreSQL recomendado por Django 5.x
+django-environ>=0.11      # lee la configuracion desde .env
+Pillow>=11.0              # requerido por ImageField (fotos de productos)

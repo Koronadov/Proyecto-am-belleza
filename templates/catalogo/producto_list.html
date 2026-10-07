@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Catálogo — AM Belleza</title>
+</head>
+<body>
+  <h1>Catálogo</h1>
+  <ul>
+    {% for producto in productos %}
+      <li>
+        <strong>{{ producto.nombre }}</strong> — {{ producto.categoria }} —
+        ${{ producto.precio_venta }}
+        {% if producto.stock > 0 %}({{ producto.stock }} en stock){% else %}(sin stock){% endif %}
+      </li>
+    {% empty %}
+      <li>Todavía no hay productos cargados.</li>
+    {% endfor %}
+  </ul>
+</body>
+</html>
