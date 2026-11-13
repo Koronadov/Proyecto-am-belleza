@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>AM Belleza</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Playfair+Display&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ENCABEZADO: logo, menú y botones -->
+<header>
+  <a class="logo" href="#" data-ir="inicio">AM</a>
+  <nav>
+    <a href="#" data-ir="inicio" class="on">Inicio</a>
+    <a href="#" data-ir="capilar">Capilar</a>
+    <a href="#" data-ir="rostro">Rostro</a>
+    <a href="#" data-ir="cuerpo">Cuerpo</a>
+    <a href="#" data-ir="contacto">Contacto</a>
+  </nav>
+  <div class="acciones">
+    <button class="btn claro" data-abrir="modalCarrito">Carrito <b id="cuenta">0</b></button>
+    <button class="btn negro" id="invitado">Comprar como invitado</button>
+    <button class="btn azul" data-abrir="modalRegistro">Registro ↗</button>
+  </div>
+</header>
+
+<!-- INICIO: portada -->
+<div class="portada inicio">
+  <h1>AM BELLEZA</h1>
+  <p>Cuidado capilar y productos de belleza seleccionados para ti. Compra rápido como invitado o crea tu cuenta.</p>
+  <div class="acciones">
+    <button class="btn negro" data-ir="capilar">Ver tienda</button>
+    <button class="btn azul" data-abrir="modalRegistro">Registro ↗</button>
+  </div>
+</div>
+
+<!-- INICIO: carrusel de productos destacados -->
+<section class="inicio">
+  <h2>Productos destacados</h2>
+  <div class="carrusel">
+    <button class="flecha" id="prev">‹</button>
+    <div class="pista" id="pista"></div>
+    <button class="flecha" id="next">›</button>
+  </div>
+</section>
+
+<!-- CATEGORÍA: se llena sola con productos.js -->
+<section class="cat off">
+  <h2 id="titulo"></h2>
+  <div class="pestanas" id="pestanas"></div>
+  <div class="grilla" id="grilla"></div>
+</section>
+
+<!-- INICIO: ubicación -->
+<section class="inicio ubicacion" id="ubicacion">
+  <div>
+    <p><b>Nuestra ubicación</b><br><span id="direccion"></span></p>
+    <a class="btn negro mapa" target="_blank" rel="noopener">Abrir en Google Maps →</a>
+  </div>
+  <a class="mapa recuadro" target="_blank" rel="noopener" aria-label="Abrir en Google Maps">
+    <svg width="54" height="72" viewBox="0 0 54 72"><path d="M27 0C12 0 0 12 0 27c0 20 27 45 27 45s27-25 27-45C54 12 42 0 27 0z" fill="#34a853"/><path d="M27 0C12 0 0 12 0 27c0 6 2 11 5 16L27 18z" fill="#fbbc04"/><path d="M27 0C12 0 0 12 0 27h12c0-8 7-15 15-15z" fill="#ea4335"/><path d="M27 0c15 0 27 12 27 27H42c0-8-7-15-15-15z" fill="#4285f4"/><circle cx="27" cy="27" r="10" fill="#fff"/></svg>
+  </a>
+</section>
+
+<footer>© 2026 AM Belleza</footer>
+
+<!-- VENTANA: registro -->
+<div class="ov" id="modalRegistro"><div class="caja">
+  <h3>Crear cuenta</h3>
+  <form id="formRegistro">
+    <input name="nombre" required placeholder="Nombre">
+    <input name="correo" type="email" required placeholder="Correo">
+    <input name="clave" type="password" minlength="6" required placeholder="Contraseña (mín. 6)">
+    <button class="btn azul ancho">Registrarme</button>
+  </form>
+  <button class="btn claro ancho" data-cerrar>Cerrar</button>
+</div></div>
+
+<!-- VENTANA: carrito -->
+<div class="ov" id="modalCarrito"><div class="caja">
+  <h3>Tu carrito</h3>
+  <div id="items"></div>
+  <p><b>Total: <span id="total">$0</span></b></p>
+  <button class="btn negro ancho" id="pagar">Continuar compra</button>
+  <button class="btn claro ancho" data-cerrar>Seguir comprando</button>
+</div></div>
+
+<div id="aviso"></div>
+
+<script src="productos.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
