@@ -316,3 +316,4 @@ Luego abre un **Pull Request** en GitHub hacia `main` y pide que alguien lo revi
 3. Antes de abrir el PR, corre `python manage.py check` y verifica que el servidor levante.
 4. **Nunca subas el archivo `.env`** ni contraseñas.
 5. Si cambias un modelo, incluye la migración generada en el commit.
+# data_science-archivos
