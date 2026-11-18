@@ -1,0 +1,10 @@
+{% url 'catalogo:inicio' as inicio %}
+{# En la portada script.js intercepta data-ir; en las demás páginas los enlaces llevan a la sección. #}
+<nav>
+  <a href="{{ inicio }}" data-ir="inicio" class="{% if seccion_activa == 'inicio' %}on{% endif %}">Inicio</a>
+  <a href="{{ inicio }}#capilar" data-ir="capilar" class="{% if seccion_activa == 'capilar' %}on{% endif %}">Capilar</a>
+  <a href="{{ inicio }}#rostro" data-ir="rostro" class="{% if seccion_activa == 'rostro' %}on{% endif %}">Rostro</a>
+  <a href="{{ inicio }}#cuerpo" data-ir="cuerpo" class="{% if seccion_activa == 'cuerpo' %}on{% endif %}">Cuerpo</a>
+  {# El contacto está en el pie de todas las páginas: basta con bajar hasta él. #}
+  <a href="#contacto">Contacto</a>
+</nav>

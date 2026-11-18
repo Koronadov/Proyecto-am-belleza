@@ -1,8 +1,11 @@
 """Pedidos: carrito (con y sin registro), pedidos y movimientos financieros."""
 
+from datetime import timedelta
+
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 from catalogo.models import Producto
 
@@ -59,6 +62,7 @@ class Pedido(models.Model):
         PENDIENTE = "pendiente", "Pendiente"
         PAGADO = "pagado", "Pagado"
         PREPARANDO = "preparando", "Preparando"
+        LISTO = "listo", "Listo para entregar"
         ENVIADO = "enviado", "Enviado"
         ENTREGADO = "entregado", "Entregado"
         CANCELADO = "cancelado", "Cancelado"
@@ -98,7 +102,12 @@ class Pedido(models.Model):
     estado_pago = models.CharField(
         max_length=20, choices=EstadoPago, default=EstadoPago.PENDIENTE
     )
-    transaccion_id = models.CharField(max_length=100, blank=True)
+    transaccion_id = models.CharField(max_length=100, blank=True, db_index=True)
+    # Comprobante de Webpay (se llenan solo cuando el pago queda aprobado).
+    codigo_autorizacion = models.CharField("código de autorización", max_length=20, blank=True)
+    tarjeta_final = models.CharField("últimos dígitos de la tarjeta", max_length=4, blank=True)
+    cuotas = models.PositiveSmallIntegerField(default=0)
+    fecha_pago = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "pedido"
@@ -107,6 +116,53 @@ class Pedido(models.Model):
 
     def __str__(self):
         return f"Pedido #{self.pk} — {self.nombre_comprador}"
+
+    # Pedidos sin cobro (pago pendiente o rechazado) se pueden eliminar desde el panel,
+    # pero solo pasado este tiempo: antes la clienta podría estar pagando en Webpay
+    # y, si se borra, Transbank cobraría un pedido que ya no existe.
+    MINUTOS_ANTES_DE_ELIMINAR = 30
+    PAGOS_ELIMINABLES = (EstadoPago.PENDIENTE, EstadoPago.RECHAZADO)
+
+    @classmethod
+    def eliminables(cls, queryset=None):
+        limite = timezone.now() - timedelta(minutes=cls.MINUTOS_ANTES_DE_ELIMINAR)
+        qs = cls.objects.all() if queryset is None else queryset
+        return qs.filter(estado_pago__in=cls.PAGOS_ELIMINABLES, fecha_pedido__lte=limite)
+
+    @property
+    def se_puede_eliminar(self):
+        limite = timezone.now() - timedelta(minutes=self.MINUTOS_ANTES_DE_ELIMINAR)
+        return (
+            self.pk is not None
+            and self.estado_pago in self.PAGOS_ELIMINABLES
+            and self.fecha_pedido is not None
+            and self.fecha_pedido <= limite
+        )
+
+    # Estados que se ajustan solos al marcar productos como «Listo».
+    ESTADOS_EN_PREPARACION = (Estado.PAGADO, Estado.PREPARANDO, Estado.LISTO)
+
+    def actualizar_estado_preparacion(self):
+        """Ninguno listo → Pagado; algunos → Preparando; todos → Listo para entregar.
+        Solo en pedidos pagados que aún no salen (no toca Enviado/Entregado/Cancelado)."""
+        if (
+            self.estado_pago != self.EstadoPago.APROBADO
+            or self.estado_pedido not in self.ESTADOS_EN_PREPARACION
+        ):
+            return False
+        total = self.detalles.count()
+        listos = self.detalles.filter(preparado=True).count()
+        if listos == 0:
+            nuevo = self.Estado.PAGADO
+        elif listos < total:
+            nuevo = self.Estado.PREPARANDO
+        else:
+            nuevo = self.Estado.LISTO
+        if nuevo == self.estado_pedido:
+            return False
+        self.estado_pedido = nuevo
+        self.save(update_fields=["estado_pedido"])
+        return True
 
 
 class DetallePedido(models.Model):
@@ -122,6 +178,8 @@ class DetallePedido(models.Model):
     cantidad = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     precio_unitario = models.DecimalField(max_digits=10, decimal_places=2)
     costo_unitario = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    # Lo marca el personal al preparar el pedido (botón «Listo» del panel).
+    preparado = models.BooleanField("listo", default=False)
 
     class Meta:
         verbose_name = "detalle de pedido"

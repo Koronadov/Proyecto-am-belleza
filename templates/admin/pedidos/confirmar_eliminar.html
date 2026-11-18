@@ -1,0 +1,39 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls humanize_clp %}
+{% comment %}
+  Confirmación de la acción «Eliminar pedidos sin pago» (pedidos/admin.py).
+  Lista solo los pedidos que se van a borrar; los demás seleccionados se saltan.
+{% endcomment %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Inicio</a> ›
+  <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a> ›
+  Eliminar pedidos sin pago
+</div>
+{% endblock %}
+
+{% block content %}
+<p>Se eliminarán <b>{{ pedidos|length }}</b> pedido(s) que no tuvieron cobro. Esta acción no se puede deshacer.</p>
+{% if saltados %}
+  <p>{{ saltados }} pedido(s) seleccionados <b>no</b> se eliminarán: tienen el pago aprobado o reembolsado,
+     o se crearon hace menos de {{ minutos }} minutos (la clienta podría estar pagando).</p>
+{% endif %}
+
+<ul>
+  {% for p in pedidos %}
+    <li>Pedido #{{ p.pk }} · {{ p.nombre_comprador }} · {{ p.fecha_pedido|date:"d/m/Y H:i" }} ·
+        {{ p.total|clp }} · pago {{ p.get_estado_pago_display|lower }}</li>
+  {% endfor %}
+</ul>
+
+<form method="post">{% csrf_token %}
+  {% for id in seleccion %}<input type="hidden" name="{{ checkbox }}" value="{{ id }}">{% endfor %}
+  <input type="hidden" name="action" value="{{ accion }}">
+  <input type="hidden" name="confirmado" value="si">
+  <div class="submit-row">
+    <input type="submit" value="Sí, eliminar" class="default">
+    <a href="{% url opts|admin_urlname:'changelist' %}" class="closelink">No, volver</a>
+  </div>
+</form>
+{% endblock %}

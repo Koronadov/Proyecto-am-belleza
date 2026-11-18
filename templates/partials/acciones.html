@@ -1,0 +1,36 @@
+{% url 'catalogo:inicio' as inicio %}
+{% comment %}
+  Botones del encabezado. En la portada (en_tienda) abren ventanas con script.js;
+  en las demás páginas son enlaces que llevan a la portada con esa ventana abierta.
+{% endcomment %}
+<form class="buscar" id="formBuscar" role="search" action="{{ inicio }}" method="get">
+  {# Sirve para escribir el nombre o para escanear el código de barras (el lector escribe y presiona Enter). #}
+  <input name="q" type="search" autocomplete="off" required minlength="2" maxlength="80"
+         placeholder="Buscar productos" aria-label="Buscar productos por nombre o código de barras">
+  <button class="btn claro lupa" aria-label="Buscar" title="Buscar">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+  </button>
+</form>
+{% include "partials/boton_tema.html" %}
+
+{% if en_tienda %}
+  <button class="btn claro" data-abrir="modalCarrito">Carrito <b id="cuenta">0</b></button>
+{% else %}
+  <a class="btn claro" href="{{ inicio }}?carrito=1">Carrito <b id="cuenta">{{ carrito_unidades|default:0 }}</b></a>
+{% endif %}
+
+{% if user.is_authenticated %}
+  <span class="saludo">Hola, <b>{{ user.get_short_name }}</b></span>
+  <a class="btn claro" href="{% url 'pedidos:mis_pedidos' %}">Mis pedidos</a>
+  {# Misma regla que usa el panel para dejar entrar (config/admin.py). #}
+  {% if user.puede_administrar %}<a class="btn azul" href="{% url 'admin:index' %}">Admin</a>{% endif %}
+  <form method="post" action="{% url 'clientes:salir' %}">{% csrf_token %}
+    <button class="btn negro">Salir</button>
+  </form>
+{% elif en_tienda %}
+  <button class="btn claro" data-abrir="modalAcceder">Acceder</button>
+  <button class="btn azul" data-abrir="modalRegistro">Registro ↗</button>
+{% else %}
+  <a class="btn claro" href="{{ inicio }}?acceder=1">Acceder</a>
+  <a class="btn azul" href="{{ inicio }}?registro=1">Registro ↗</a>
+{% endif %}

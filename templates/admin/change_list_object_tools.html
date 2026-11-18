@@ -1,0 +1,14 @@
+{% load i18n admin_urls %}
+{% block object-tools-items %}
+  {% if has_add_permission %}
+  <li>
+    {% url cl.opts|admin_urlname:'add' as add_url %}
+    <span class="con-ayuda abajo" data-ayuda="Abre un formulario vacío para crear un registro nuevo.">
+      <a href="{% add_preserved_filters add_url is_popup to_field %}" class="addlink">
+        {% blocktranslate with cl.opts.verbose_name as name %}Add {{ name }}{% endblocktranslate %}
+      </a>
+      <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: crea un registro nuevo">?</span>
+    </span>
+  </li>
+  {% endif %}
+{% endblock %}

@@ -7,8 +7,8 @@ administración con dos roles: **administradora** (acceso total) y **ayudante** 
 productos y precios).
 
 > **Estado:** base del proyecto. El esquema de datos, los modelos, el panel de
-> administración y los roles están listos y probados. El carrito, los pagos y el cálculo
-> de despacho todavía **no** están implementados (ver [Próximos pasos](#7-estado-actual-y-próximos-pasos)).
+> administración, los roles, el acceso de clientes y el carrito están listos y probados.
+> El checkout, los pagos y el cálculo de despacho todavía **no** están implementados (ver [Próximos pasos](#7-estado-actual-y-próximos-pasos)).
 
 ---
 
@@ -119,13 +119,28 @@ Proyecto-am-belleza/
 ├── catalogo/                # App: categorías, productos, stock
 │   ├── models.py
 │   ├── admin.py
-│   ├── views.py             # Listado de productos
+│   ├── views.py             # Portada, catálogo y búsqueda por código de barras
 │   └── urls.py
 ├── pedidos/                 # App: carrito, pedidos, finanzas
 │   ├── models.py
 │   └── admin.py
 ├── templates/               # Plantillas HTML
-│   └── catalogo/producto_list.html
+│   ├── base.html            # Estructura común: encabezado, menú, pie
+│   ├── partials/            # Menú y botones del encabezado (incl. botón Admin)
+│   ├── error.html           # Base de 404, 403, 403_csrf y 500
+│   ├── admin/               # Panel con el diseño de la tienda (base_site, login)
+│   ├── catalogo/
+│   │   ├── inicio.html      # Portada de la tienda (carrito, acceso, galería)
+│   │   └── producto_list.html  # Catálogo completo por secciones
+│   └── pedidos/mis_pedidos.html
+├── static/                  # Archivos estáticos del frontend
+│   ├── css/colores.css      # Paleta de colores (tienda y panel): edita aquí
+│   ├── css/styles.css       # Estilos de la tienda
+│   ├── css/admin.css        # Estilos del panel de administración
+│   └── js/
+│       ├── productos.js     # Datos del negocio (dirección); los productos vienen de la BD
+│       ├── script.js        # Lógica: carrusel, pestañas, carrito, acceso, galería, búsqueda
+│       └── admin_imagenes.js # Valida formato y peso de fotos en el panel
 ├── database/
 │   └── schema.sql           # Esquema original (documento de diseño)
 ├── media/                   # Imágenes subidas (no se versiona)
@@ -219,6 +234,19 @@ python manage.py migrate
 python manage.py crear_roles
 ```
 
+### 5.7.1 Cargar el catálogo de ejemplo
+
+Carga 40 productos en 17 categorías, cada uno con descripción, precio, stock, código
+de barras EAN-13 y fotografía (fotos con licencia libre; créditos en
+`catalogo/fixtures/fotos_ejemplo/CREDITOS.md`):
+
+```bash
+python manage.py cargar_catalogo_ejemplo
+```
+
+Es idempotente y **complementa** lo que ya exista: no duplica productos ni categorías y,
+en productos existentes, solo rellena los campos vacíos (no toca precio ni stock).
+
 ### 5.8 Crear el usuario administrador
 
 Te pedirá email, nombre y contraseña (el login es por **email**, no por nombre de usuario):
@@ -233,7 +261,8 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
-- Catálogo: http://127.0.0.1:8000/
+- Tienda (portada): http://127.0.0.1:8000/
+- Listado de productos desde la BD: http://127.0.0.1:8000/productos/
 - Panel de administración: http://127.0.0.1:8000/admin/
 
 ## 6. Roles y permisos
@@ -246,9 +275,15 @@ los permisos los aplica el framework y no hay que programarlos a mano.
 | **Administradora** | Acceso total: productos, categorías, stock, pedidos, clientes y finanzas. | Grupo `Administradora` |
 | **Ayudante** | Solo ver, crear y editar **productos**, y ver categorías. No accede a pedidos, clientes ni movimientos financieros. | Grupo `Ayudante` |
 
-**Para asignar un rol:** entra a `/admin/` → *Usuarios* → elige el usuario → marca
-**`is_staff`** (sin esto no puede entrar al panel) → en *Grupos* agrega `Administradora`
-o `Ayudante` → Guardar.
+**Botón Admin y acceso al panel:** ambos usan la misma regla,
+`Usuario.puede_administrar`: la cuenta debe estar activa, tener `is_staff` **y** ser
+superusuario o pertenecer a `Administradora` o `Ayudante`. Una cuenta con `is_staff`
+pero sin rol no ve el botón ni entra a `/admin/`, aunque escriba la URL.
+
+**Para dar acceso a alguien:** entra a `/admin/` → *Usuarios* → *Añadir usuario* → completa
+nombre, email, contraseña y elige el **rol** (`Administradora` o `Ayudante`). El panel
+marca `is_staff` y asigna el grupo solo. Para cambiar el rol, abre al usuario y elige
+otro. Los **Clientes** (cuentas creadas en la tienda) y sus direcciones son de solo lectura.
 
 Para cambiar qué puede hacer la ayudante, edita `PERMISOS_AYUDANTE` en
 `clientes/management/commands/crear_roles.py` y vuelve a correr `python manage.py crear_roles`.
@@ -264,19 +299,38 @@ Para cambiar qué puede hacer la ayudante, edita `PERMISOS_AYUDANTE` en
 - [x] Panel de administración con buscadores y filtros
 - [x] Comando `crear_roles` y permisos de ambos roles probados
 - [x] Vista y URL de listado de productos
+- [x] Portada de la tienda (HTML/CSS/JS en `templates/` y `static/`), con
+      productos, categorías y fotos leídos desde la base de datos
+- [x] **Acceso de clientes:** botón *Acceder*, registro real, cierre de sesión, bloqueo de
+      15 min tras 5 intentos fallidos y ruta privada *Mis pedidos* (`/cuenta/pedidos/`)
+- [x] **Botón Admin** solo visible para personal (`is_staff`); `/admin/` rechaza a
+      cualquier otra cuenta aunque escriba la URL
+- [x] **Carrito persistente** en la BD (por usuario o por sesión de invitado), agrupado
+      por producto con controles `[-] cantidad [+]`, tope de stock y fusión del carrito
+      de invitado al iniciar sesión
+- [x] **Fotos:** foto principal + galería (`FotoProducto`) gestionadas en el panel; solo
+      JPG/PNG/WEBP de hasta 5 MB
+- [x] **Código de barras** único en `Producto` (opcional para productos existentes)
+- [x] **Buscador único** en la tienda: por nombre (sin importar tildes) o escaneando el
+      código de barras con un lector
+- [x] **Modo día / noche** en la tienda y el panel (botón sol/luna, se recuerda por navegador)
+- [x] **Inicio del panel simplificado:** 4 pantallas (Productos, Pedidos, Clientes,
+      Usuarios) con botones directos y un «?» de ayuda en cada botón
+- [x] **Consulta de pedidos** en el panel: estado, productos, cantidades, entrega y
+      dirección; sin creación ni borrado manual
+- [x] Tests automatizados (`python manage.py test`)
 
 **Por hacer**
 
-- [ ] **Carrito funcional:** agregar, quitar y modificar cantidades (sesión para invitadas)
 - [ ] **Checkout:** formulario de datos, elección de retiro o despacho, confirmación
 - [ ] **Pagos con Webpay Plus** (Transbank) y registro de la transacción
 - [ ] **Stock en tiempo real:** descontar stock al confirmar el pago, dentro de una
       transacción atómica, y registrar el movimiento en `HistorialInventario`
 - [ ] **Costo de despacho** por comuna
-- [ ] **Registro y login de clientes** (plantillas propias, recuperar contraseña)
+- [ ] **Recuperar contraseña** de clientes
 - [ ] **Emails** de confirmación de pedido
-- [ ] **Frontend** del catálogo con buscador, filtros y fotos
-- [ ] **Tests automatizados** de los flujos de compra
+- [ ] **Buscador por nombre** y filtros de precio en el catálogo
+- [ ] **Tests automatizados** del checkout y pagos
 - [ ] **Despliegue** con `DEBUG=False`, `collectstatic` y servidor web
 
 ## 8. Cómo colaborar

@@ -1,22 +1,61 @@
-<!DOCTYPE html>
-<html lang="es-CL">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Catálogo — AM Belleza</title>
-</head>
-<body>
-  <h1>Catálogo</h1>
-  <ul>
-    {% for producto in productos %}
-      <li>
-        <strong>{{ producto.nombre }}</strong> — {{ producto.categoria }} —
-        ${{ producto.precio_venta }}
-        {% if producto.stock > 0 %}({{ producto.stock }} en stock){% else %}(sin stock){% endif %}
-      </li>
-    {% empty %}
-      <li>Todavía no hay productos cargados.</li>
+{% extends "base.html" %}
+{% load humanize_clp %}
+
+{% block titulo %}Catálogo — AM Belleza{% endblock %}
+
+{% block contenido %}
+<section>
+  <h2>Catálogo</h2>
+  <p class="bajada">Todos nuestros productos disponibles. Toca uno para ver sus fotos y agregarlo al carrito.</p>
+
+  <div class="pestanas">
+    <a class="pestana {% if not seccion %}on{% endif %}" href="{% url 'catalogo:producto_list' %}">Todos</a>
+    {% for valor, etiqueta in secciones %}
+      <a class="pestana {% if seccion == valor %}on{% endif %}" href="?seccion={{ valor }}">{{ etiqueta }}</a>
     {% endfor %}
-  </ul>
-</body>
-</html>
+  </div>
+
+  {% if productos %}
+    <div class="grilla">
+      {% for producto in productos %}
+        <article class="tarjeta">
+          {% if producto.destacado %}<span class="etiqueta">Destacado</span>{% endif %}
+          <a class="ver" href="{% url 'catalogo:inicio' %}?producto={{ producto.pk }}" aria-label="Ver {{ producto.nombre }}">
+            {% if producto.imagen %}
+              <div class="foto"><img src="{{ producto.imagen.url }}" alt="{{ producto.nombre }}" loading="lazy"></div>
+            {% else %}
+              <div class="foto sin-foto"><span>{{ producto.nombre|first }}</span></div>
+            {% endif %}
+          </a>
+          <div class="info">
+            <small>{{ producto.categoria.nombre }}</small>
+            <b>{{ producto.nombre }}</b>
+            <div class="fila">
+              <span>{{ producto.precio_venta|clp }}</span>
+              {% if producto.stock > 0 %}
+                <a class="agregar" href="{% url 'catalogo:inicio' %}?producto={{ producto.pk }}">Ver</a>
+              {% else %}
+                <span class="agregar agotado">Sin stock</span>
+              {% endif %}
+            </div>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+
+    {% if is_paginated %}
+      <nav class="paginas" aria-label="Páginas del catálogo">
+        {% if page_obj.has_previous %}
+          <a class="pestana" href="?{% if seccion %}seccion={{ seccion }}&{% endif %}page={{ page_obj.previous_page_number }}">‹ Anterior</a>
+        {% endif %}
+        <span>Página {{ page_obj.number }} de {{ paginator.num_pages }}</span>
+        {% if page_obj.has_next %}
+          <a class="pestana" href="?{% if seccion %}seccion={{ seccion }}&{% endif %}page={{ page_obj.next_page_number }}">Siguiente ›</a>
+        {% endif %}
+      </nav>
+    {% endif %}
+  {% else %}
+    <p class="vacio">Todavía no hay productos en esta sección.</p>
+  {% endif %}
+</section>
+{% endblock %}

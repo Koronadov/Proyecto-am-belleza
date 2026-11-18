@@ -1,0 +1,56 @@
+{% extends "admin/base.html" %}
+{% load static %}
+{% comment %}
+  Panel de administración con la identidad de la tienda (templates/base.html):
+  mismo logo, menú en píldora, saludo, botones redondeados y colores (colores.css).
+  Modo día / noche con el mismo botón que la tienda (static/js/tema.js).
+{% endcomment %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:_('Django site admin') }}{% endblock %}
+
+{# El modo noche de Django se reemplaza por el de la tienda. #}
+{% block dark-mode-vars %}<script src="{% static 'js/tema.js' %}"></script>{% endblock %}
+
+{% block extrastyle %}{{ block.super }}
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Playfair+Display&display=swap">
+<link rel="stylesheet" href="{% static 'css/admin.css' %}">
+{% endblock %}
+
+{% block branding %}
+<a class="logo" href="{% url 'admin:index' %}" id="site-name">AM <span>Administración</span></a>
+{% if not has_permission %}{% include "partials/boton_tema.html" %}{% endif %}
+{% endblock %}
+
+{% block welcome-msg %}<span class="saludo">Hola, <b>{% firstof user.get_short_name user.get_username %}</b></span>{% endblock %}
+
+{% block userlinks %}
+  {% include "admin/includes/boton_ayuda.html" with url=site_url texto="Ver tienda" clase="claro" posicion="abajo" ayuda="Abre la tienda tal como la ven las clientas." %}
+  {% if user.has_usable_password %}
+    {% url 'admin:password_change' as password_change_url %}
+    {% include "admin/includes/boton_ayuda.html" with url=password_change_url texto="Contraseña" clase="claro" posicion="abajo" ayuda="Cambia la contraseña con la que entras al panel." %}
+  {% endif %}
+  <span class="con-ayuda abajo" data-ayuda="Cambia los colores entre modo día (claro) y modo noche (oscuro).">
+    {% include "partials/boton_tema.html" %}
+    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: cambia entre modo día y modo noche">?</span>
+  </span>
+  <span class="con-ayuda abajo" data-ayuda="Cierra tu sesión. Úsalo si compartes el computador.">
+    <form id="logout-form" method="post" action="{% url 'admin:logout' %}">{% csrf_token %}
+      <button type="submit" class="btn negro">Salir</button>
+    </form>
+    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: cierra tu sesión">?</span>
+  </span>
+{% endblock %}
+
+{% block nav-global %}
+{% if has_permission and available_apps %}
+  {# Accesos directos a las 4 pantallas; solo aparecen las que la cuenta puede ver. #}
+  <nav class="menu-panel" aria-label="Secciones del panel">
+    <a href="{% url 'admin:index' %}" class="{% if request.resolver_match.url_name == 'index' %}on{% endif %}">Inicio</a>
+    {% for app in available_apps %}{% for model in app.models %}
+      {% if model.object_name == "Producto" or model.object_name == "Pedido" or model.object_name == "Cliente" or model.object_name == "Usuario" %}
+        <a href="{{ model.admin_url }}" class="{% if model.admin_url in request.path %}on{% endif %}">{% if model.object_name == "Usuario" %}Usuarios{% else %}{{ model.name }}{% endif %}</a>
+      {% endif %}
+    {% endfor %}{% endfor %}
+  </nav>
+{% endif %}
+{% endblock %}

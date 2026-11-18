@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block titulo %}Redirigiendo a Webpay — AM Belleza{% endblock %}
+
+{% block contenido %}
+<section>
+  <div class="mensaje">
+    <h2>Redirigiendo a Webpay…</h2>
+    <p class="bajada">Si no pasa nada en unos segundos, presiona el botón.</p>
+    {# Transbank exige enviar token_ws por POST a la url que entregó al crear la transacción. #}
+    <form id="formWebpay" method="post" action="{{ url }}">
+      <input type="hidden" name="token_ws" value="{{ token }}">
+      <button class="btn negro" type="submit">Ir a pagar</button>
+    </form>
+  </div>
+</section>
+{% endblock %}
+
+{% block pie %}<footer><p class="pie-final">© {% now "Y" %} AM Belleza</p></footer>{% endblock %}
+
+{% block scripts %}
+<script>document.getElementById('formWebpay').submit();</script>
+{% endblock %}

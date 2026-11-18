@@ -3,8 +3,12 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 
+# admin.site es TiendaAdminSite (config/admin.py): títulos de la tienda y acceso solo
+# para cuentas con Usuario.puede_administrar, también si se escribe la URL directa.
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("", include("clientes.urls")),
+    path("", include("pedidos.urls")),
     path("", include("catalogo.urls")),
 ]
 

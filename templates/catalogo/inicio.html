@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block acciones %}{% include "partials/acciones.html" with en_tienda=True %}{% endblock %}
+
+{% block contenido %}
+<!-- INICIO: portada -->
+<div class="portada inicio">
+  <h1>AM BELLEZA</h1>
+  <p>Cuidado capilar y productos de belleza seleccionados para ti. Compra rápido como invitado o crea tu cuenta.</p>
+  <div class="acciones">
+    <button class="btn negro" data-ir="capilar">Ver tienda</button>
+    {% if not user.is_authenticated %}<button class="btn azul" data-abrir="modalRegistro">Registro ↗</button>{% endif %}
+  </div>
+</div>
+
+<!-- INICIO: carrusel de productos destacados -->
+<section class="inicio">
+  <h2>Productos destacados</h2>
+  <div class="carrusel">
+    <button class="flecha" id="prev" aria-label="Anterior">‹</button>
+    <div class="pista" id="pista"></div>
+    <button class="flecha" id="next" aria-label="Siguiente">›</button>
+  </div>
+</section>
+
+<!-- CATEGORÍA: se llena con los productos de la base de datos -->
+<section class="cat off">
+  <h2 id="titulo"></h2>
+  <div class="pestanas" id="pestanas"></div>
+  <div class="grilla" id="grilla"></div>
+</section>
+{% endblock %}
+
+{% block ventanas %}
+{% if not user.is_authenticated %}
+<!-- VENTANA: acceder -->
+<div class="ov" id="modalAcceder"><div class="caja">
+  <h3>Acceder</h3>
+  <form id="formAcceder" novalidate>
+    <input name="email" type="email" required autocomplete="email" placeholder="Correo">
+    <input name="password" type="password" required autocomplete="current-password" placeholder="Contraseña">
+    <p class="error" role="alert"></p>
+    <button class="btn negro ancho">Entrar</button>
+  </form>
+  <p class="nota" id="notaRegistro">¿No tienes cuenta? <a href="#" data-cambiar="modalRegistro">Regístrate</a></p>
+  <button class="btn azul ancho off" id="registroDesdePago" data-cambiar="modalRegistro">Registrarse</button>
+  <button class="btn claro ancho" data-cerrar>Cerrar</button>
+</div></div>
+
+<!-- VENTANA: registro -->
+<div class="ov" id="modalRegistro"><div class="caja">
+  <h3>Crear cuenta</h3>
+  <form id="formRegistro" novalidate>
+    <input name="nombre" required maxlength="150" autocomplete="name" placeholder="Nombre">
+    <input name="email" type="email" required autocomplete="email" placeholder="Correo">
+    <input name="password" type="password" minlength="8" required autocomplete="new-password" placeholder="Contraseña (mín. 8)">
+    <p class="error" role="alert"></p>
+    <button class="btn azul ancho">Registrarme</button>
+  </form>
+  <p class="nota">¿Ya tienes cuenta? <a href="#" data-cambiar="modalAcceder">Acceder</a></p>
+  <button class="btn claro ancho" data-cerrar>Cerrar</button>
+</div></div>
+{% endif %}
+
+<!-- VENTANA: detalle de producto con galería de fotos -->
+<div class="ov" id="modalProducto"><div class="caja ancha">
+  <div class="galeria">
+    <div class="foto grande" id="fotoGrande"></div>
+    <div class="miniaturas" id="miniaturas"></div>
+  </div>
+  <small id="detCategoria"></small>
+  <h3 id="detNombre"></h3>
+  <p id="detDescripcion"></p>
+  <p class="datos"><b id="detPrecio"></b> · <span id="detStock"></span><br><small id="detCodigo"></small></p>
+  <button class="btn negro ancho" id="detAgregar">Agregar al carrito</button>
+  <button class="btn claro ancho" data-cerrar>Cerrar</button>
+</div></div>
+
+<!-- VENTANA: carrito -->
+<div class="ov" id="modalCarrito"><div class="caja">
+  <h3>Tu carrito</h3>
+  <div id="items"></div>
+  <p><b>Total: <span id="total">$0</span></b></p>
+  <button class="btn negro ancho" id="pagar">Continuar compra</button>
+  {% if not user.is_authenticated %}
+  {# Sin sesión, "Continuar compra" se cambia por estas opciones (script.js). #}
+  <div id="opcionesCompra" class="off">
+    <p class="nota">¿Cómo quieres continuar?</p>
+    <a class="btn negro ancho centrado" href="{% url 'pedidos:checkout' %}">Comprar como invitado</a>
+    <button class="btn claro ancho" id="pagarConCuenta">Iniciar sesión</button>
+  </div>
+  {% endif %}
+  <button class="btn claro ancho" id="seguirComprando" data-cerrar>Seguir comprando</button>
+</div></div>
+{% endblock %}
+
+{% block scripts %}
+{{ datos_tienda|json_script:"datos-tienda" }}
+<script src="{% static 'js/script.js' %}"></script>
+{% endblock %}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% load humanize_clp %}
+
+{% block titulo %}Resultado del pago — AM Belleza{% endblock %}
+
+{% block contenido %}
+<section>
+  {% if pedido.estado_pago == "aprobado" %}
+    <h2>¡Gracias por tu compra!</h2>
+    <p class="bajada">Tu pago fue aprobado. Te contactaremos a {{ pedido.email_comprador }}.</p>
+    <article class="pedido comprobante">
+      <div class="pedido-cabecera">
+        <b>Pedido #{{ pedido.pk }}</b>
+        <span class="estado estado-entregado">Pago aprobado</span>
+      </div>
+      <dl>
+        <dt>Comercio</dt><dd>AM Belleza</dd>
+        <dt>Orden de compra</dt><dd>{{ orden }}</dd>
+        <dt>Monto pagado</dt><dd>{{ pedido.total|clp }}</dd>
+        <dt>Código de autorización</dt><dd>{{ pedido.codigo_autorizacion }}</dd>
+        <dt>Fecha</dt><dd>{{ pedido.fecha_pago|date:"d/m/Y H:i" }}</dd>
+        <dt>Tipo de pago</dt><dd>{{ pedido.metodo_pago }}</dd>
+        <dt>Cuotas</dt><dd>{{ pedido.cuotas|default:"Sin cuotas" }}</dd>
+        <dt>Tarjeta</dt><dd>**** **** **** {{ pedido.tarjeta_final }}</dd>
+        <dt>Entrega</dt><dd>{{ pedido.get_metodo_envio_display }}{% if pedido.metodo_envio == "despacho" %} · {{ pedido.direccion_envio }}{% endif %}</dd>
+      </dl>
+      {% for d in pedido.detalles.all %}
+        <div class="item"><span>{{ d.cantidad }} × {{ d.producto.nombre }}</span><span>{{ d.precio_unitario|clp }} c/u</span></div>
+      {% endfor %}
+      {% if pedido.costo_envio %}<div class="item"><span>Envío</span><span>{{ pedido.costo_envio|clp }}</span></div>{% endif %}
+      <p><b>Total: {{ pedido.total|clp }}</b></p>
+    </article>
+    <div class="acciones">
+      {% if user.is_authenticated %}<a class="btn negro" href="{% url 'pedidos:mis_pedidos' %}">Ver mis pedidos</a>{% endif %}
+      <a class="btn claro" href="{% url 'catalogo:inicio' %}">Volver a la tienda</a>
+    </div>
+  {% else %}
+    <div class="mensaje">
+      {% if pedido.estado_pago == "rechazado" %}
+        <h2>El pago fue rechazado</h2>
+        <p class="bajada">Webpay no autorizó la transacción del pedido #{{ pedido.pk }} (orden {{ orden }}). No se realizó ningún cobro.</p>
+      {% else %}
+        <h2>El pago fue anulado</h2>
+        <p class="bajada">Cancelaste el pago o se agotó el tiempo en Webpay. No se realizó ningún cobro.</p>
+      {% endif %}
+      <p>Tus productos siguen en el carrito, puedes intentarlo nuevamente.</p>
+      <div class="acciones">
+        <a class="btn negro" href="{% url 'pedidos:checkout' %}">Reintentar el pago</a>
+        <a class="btn claro" href="{% url 'catalogo:inicio' %}?carrito=1">Ver carrito</a>
+      </div>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% load static %}<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block titulo %}AM Belleza{% endblock %}</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Playfair+Display&display=swap">
+  <link rel="stylesheet" href="{% static 'css/styles.css' %}">
+  <script src="{% static 'js/tema.js' %}"></script>
+</head>
+<body>
+
+<!-- ENCABEZADO: logo, menú y botones (igual en todas las páginas) -->
+<header>
+  <a class="logo" href="{% url 'catalogo:inicio' %}" data-ir="inicio">AM</a>
+  {% include "partials/nav.html" %}
+  <div class="acciones">
+    {% block acciones %}{% include "partials/acciones.html" %}{% endblock %}
+  </div>
+</header>
+
+{% block contenido %}{% endblock %}
+
+{% block pie %}{% include "partials/pie.html" %}{% endblock %}
+
+{% block ventanas %}{% endblock %}
+<div id="aviso" role="status"></div>
+{% block scripts %}{% endblock %}
+</body>
+</html>

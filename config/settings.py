@@ -17,7 +17,7 @@ DEBUG = env("DEBUG")
 ALLOWED_HOSTS = env("ALLOWED_HOSTS")
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
+    "config.apps.TiendaAdminConfig",   # django.contrib.admin con acceso restringido
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -50,6 +50,8 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "pedidos.context_processors.carrito",
+                "catalogo.context_processors.contacto",
             ],
         },
     },
@@ -71,6 +73,15 @@ DATABASES = {
 # Modelo de usuario propio: el login es por email y agrega telefono.
 AUTH_USER_MODEL = "clientes.Usuario"
 
+# Las rutas privadas mandan a la portada con la ventana "Acceder" abierta.
+LOGIN_URL = "/?acceder=1"
+LOGOUT_REDIRECT_URL = "/"
+
+# Sesiones: cookie HttpOnly (por defecto), SameSite=Lax y solo HTTPS en producción.
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
@@ -91,3 +102,17 @@ MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"          # imagenes de productos subidas por la admin
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Webpay Plus (Transbank). Sin variables en el .env se usa el ambiente de INTEGRACIÓN
+# con las credenciales públicas de prueba de Transbank (no se cobra dinero real).
+# En producción: WEBPAY_AMBIENTE=produccion + código de comercio y API key propios.
+WEBPAY_AMBIENTE = env("WEBPAY_AMBIENTE", default="integracion")
+WEBPAY_CODIGO_COMERCIO = env("WEBPAY_CODIGO_COMERCIO", default="")
+WEBPAY_API_KEY = env("WEBPAY_API_KEY", default="")
+if WEBPAY_AMBIENTE == "produccion" and not (WEBPAY_CODIGO_COMERCIO and WEBPAY_API_KEY):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("Webpay en producción requiere WEBPAY_CODIGO_COMERCIO y WEBPAY_API_KEY.")
+
+# Costo fijo del despacho a domicilio, en pesos (el retiro en tienda es gratis).
+COSTO_DESPACHO = env.int("COSTO_DESPACHO", default=3990)

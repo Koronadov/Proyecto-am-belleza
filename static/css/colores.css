@@ -1,0 +1,43 @@
+/* ===== COLORES DE LA TIENDA: cambia solo estas líneas =====
+   Los usan la tienda (styles.css) y el panel de administración (admin.css).
+   El botón sol/luna cambia entre el modo día (:root) y el modo noche (data-tema="oscuro"). */
+
+/* ----- Modo día ----- */
+:root {
+  --fondo:  #e3e6eb;   /* fondo de la página */
+  --tarjeta:#ffffff;
+  --texto:  #111111;
+  --gris:   #5d6675;
+  --titulo: #3f5aa8;   /* color de títulos */
+  --azul:   #1f6a8a;   /* botones de acento (con texto blanco) */
+  --borde:  #9fd3ee;
+  --mapa:   #57acdd;
+  --enlace: #1f6a8a;   /* textos y enlaces destacados */
+  --suave:  #f4f7fa;   /* fondos secundarios: cabeceras de tabla, filas */
+  --linea:  #e6ecf1;   /* separadores finos */
+  --seleccion: #e8f3fa;
+  --boton-oscuro: #000000;
+  --pie:    #f3f4f6;   /* franja de contacto al final de la página */
+  --pie-borde: #cdd2da;
+  color-scheme: light;
+}
+
+/* ----- Modo noche ----- */
+:root[data-tema="oscuro"] {
+  --fondo:  #14243c;
+  --tarjeta:#1d304d;
+  --texto:  #eef2f7;
+  --gris:   #a9b5c7;
+  --titulo: #a8bcf5;
+  --azul:   #1f6a8a;
+  --borde:  #34557a;
+  --mapa:   #2c6f99;
+  --enlace: #8fd0ee;
+  --suave:  #23395a;
+  --linea:  #2b4263;
+  --seleccion: #27466b;
+  --boton-oscuro: #000000;
+  --pie:    #222b38;
+  --pie-borde: #3a4556;
+  color-scheme: dark;
+}

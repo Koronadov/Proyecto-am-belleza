@@ -1,0 +1,11 @@
+{% load i18n admin_urls %}
+{% block object-tools-items %}
+<li>
+  {% url opts|admin_urlname:'history' original.pk|admin_urlquote as history_url %}
+  <span class="con-ayuda abajo" data-ayuda="Muestra quién modificó este registro y cuándo.">
+    <a href="{% add_preserved_filters history_url %}" class="historylink">{% translate "History" %}</a>
+    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: quién lo modificó y cuándo">?</span>
+  </span>
+</li>
+{% if has_absolute_url %}<li><a href="{{ absolute_url }}" class="viewsitelink">{% translate "View on site" %}</a></li>{% endif %}
+{% endblock %}

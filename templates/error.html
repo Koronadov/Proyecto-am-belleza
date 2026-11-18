@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% comment %}
+  Base de las páginas de error (404, 403, 500, 403_csrf). Usa la misma portada
+  que el inicio: título grande, texto gris y botones centrados.
+{% endcomment %}
+
+{% block titulo %}{% block codigo_titulo %}{% endblock %} — AM Belleza{% endblock %}
+
+{% block contenido %}
+<div class="portada error-pagina">
+  <h1>{% block codigo %}{% endblock %}</h1>
+  <h2>{% block mensaje %}{% endblock %}</h2>
+  <p>{% block detalle %}{% endblock %}</p>
+  <div class="acciones">
+    <a class="btn negro" href="{% url 'catalogo:inicio' %}">Volver al inicio</a>
+    <a class="btn azul" href="{% url 'catalogo:producto_list' %}">Ver catálogo</a>
+  </div>
+</div>
+{% endblock %}

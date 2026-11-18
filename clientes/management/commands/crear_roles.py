@@ -9,10 +9,11 @@ from django.core.management.base import BaseCommand
 
 from clientes.models import ADMINISTRADORA, AYUDANTE
 
-# La ayudante solo administra el catálogo: productos, precios y categorías.
+# La ayudante solo administra el catálogo: productos, precios, fotos y categorías.
 # No ve pedidos, clientes ni finanzas.
 PERMISOS_AYUDANTE = [
     ("catalogo", "producto", ["view", "add", "change"]),
+    ("catalogo", "fotoproducto", ["view", "add", "change", "delete"]),
     ("catalogo", "categoria", ["view"]),
 ]
 

@@ -1,0 +1,12 @@
+{% extends "admin/login.html" %}
+{% comment %}
+  Extiende el login original de Django (mismo formulario y validaciones) y solo le
+  da la forma de la ventana «Acceder» de la tienda: título, texto y volver a la tienda.
+{% endcomment %}
+
+{% block content %}
+<h1 class="titulo-login">Acceder al panel</h1>
+<p class="bajada-login">Solo para el personal de la tienda.</p>
+{{ block.super }}
+<p class="volver"><a href="{{ site_url|default:'/' }}">← Volver a la tienda</a></p>
+{% endblock %}

@@ -1,0 +1,55 @@
+{% extends "admin/base_site.html" %}
+{% comment %}
+  Inicio del panel: 4 pantallas grandes con botones directos (ver lista / añadir).
+  Cada botón tiene un «?»: al pasar el mouse (o tocarlo) aparece qué hace.
+  Las pantallas se arman en config/admin.py según los permisos de la cuenta.
+{% endcomment %}
+
+{% block bodyclass %}{{ block.super }} dashboard inicio-panel{% endblock %}
+{% block nav-breadcrumbs %}{% endblock %}
+{% block nav-sidebar %}{% endblock %}
+{% block coltype %}colM{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <div class="pantallas">
+    {% for p in pantallas %}
+      <section class="pantalla">
+        <div class="pantalla-cabecera">
+          <span class="pantalla-icono icono-{{ p.icono }}" aria-hidden="true">
+            {% if p.icono == "producto" %}<svg viewBox="0 0 24 24"><path d="M9 3h6v3H9zM8 6h8l1 3v11a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V9z"/><path d="M7 12h10"/></svg>
+            {% elif p.icono == "pedido" %}<svg viewBox="0 0 24 24"><path d="M5 7h14l-1.5 12a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/></svg>
+            {% elif p.icono == "cliente" %}<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+            {% else %}<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 5.5 5"/></svg>{% endif %}
+          </span>
+          <div>
+            <h2>{{ p.titulo }}</h2>
+            <p>{{ p.descripcion }}</p>
+          </div>
+          <span class="pantalla-total">{{ p.total }}</span>
+        </div>
+        <div class="pantalla-botones">
+          {% for b in p.acciones %}
+            {% include "admin/includes/boton_ayuda.html" with url=b.url texto=b.texto ayuda=b.ayuda clase=b.principal|yesno:"negro,claro" %}
+          {% endfor %}
+        </div>
+      </section>
+    {% empty %}
+      <p>Tu cuenta no tiene secciones disponibles. Pide a la administradora que te asigne un rol.</p>
+    {% endfor %}
+  </div>
+
+  {% if mas_opciones %}
+    <section class="mas-opciones">
+      <h2>Más opciones</h2>
+      <div class="mas-opciones-lista">
+        {% for o in mas_opciones %}
+          {% include "admin/includes/boton_ayuda.html" with url=o.url texto=o.titulo ayuda=o.ayuda clase="claro chico" %}
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block sidebar %}{% endblock %}

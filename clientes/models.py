@@ -67,6 +67,25 @@ class Usuario(AbstractUser):
     def es_ayudante(self):
         return self.groups.filter(name=AYUDANTE).exists()
 
+    @property
+    def puede_administrar(self):
+        """Regla única para el botón Admin y para entrar a /admin/: cuenta activa de
+        personal (is_staff) que además es superusuario o tiene un rol asignado."""
+        if not (self.is_active and self.is_staff):
+            return False
+        return self.is_superuser or self.groups.filter(name__in=[ADMINISTRADORA, AYUDANTE]).exists()
+
+
+class Cliente(Usuario):
+    """Misma tabla que Usuario (proxy, sin columnas nuevas): en el panel separa a las
+    clientas registradas en la tienda (solo lectura) del personal (sección Usuarios)."""
+
+    class Meta:
+        proxy = True
+        verbose_name = "cliente"
+        verbose_name_plural = "clientes"
+        ordering = ["nombre"]
+
 
 class Direccion(models.Model):
     """Direcciones guardadas de un cliente registrado (para despacho)."""

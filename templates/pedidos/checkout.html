@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% load humanize_clp %}
+
+{% block titulo %}Finalizar compra — AM Belleza{% endblock %}
+
+{% block contenido %}
+<section class="checkout">
+  <h2>Finalizar compra</h2>
+
+  <form method="post" class="checkout-grilla" novalidate>
+    {% csrf_token %}
+    <div class="pedido">
+      <h3>Tus datos</h3>
+      {% for error in form.non_field_errors %}<p class="error">{{ error }}</p>{% endfor %}
+
+      {% for campo in form %}{% if campo.name != "metodo_envio" and campo.name != "direccion" %}
+        <label class="campo">{{ campo.label }}
+          {{ campo }}
+          {% for e in campo.errors %}<span class="error">{{ e }}</span>{% endfor %}
+        </label>
+      {% endif %}{% endfor %}
+
+      <fieldset class="campo">
+        <legend>Entrega</legend>
+        {% for opcion in form.metodo_envio %}
+          <label class="opcion">{{ opcion.tag }} {{ opcion.choice_label }}
+            {% if opcion.data.value == "despacho" %}<small>({{ costo_despacho|clp }})</small>{% else %}<small>(gratis)</small>{% endif %}
+          </label>
+        {% endfor %}
+      </fieldset>
+
+      <label class="campo" id="campoDireccion">{{ form.direccion.label }}
+        {{ form.direccion }}
+        {% for e in form.direccion.errors %}<span class="error">{{ e }}</span>{% endfor %}
+      </label>
+    </div>
+
+    <div class="pedido">
+      <h3>Resumen</h3>
+      {% for i in resumen.items %}
+        <div class="item"><span>{{ i.cantidad }} × {{ i.nombre }}</span><span>{{ i.subtotal|clp }}</span></div>
+      {% endfor %}
+      <div class="item"><span>Subtotal</span><span id="subtotal" data-valor="{{ resumen.total }}">{{ resumen.total|clp }}</span></div>
+      <div class="item"><span>Envío</span><span id="envio" data-despacho="{{ costo_despacho }}">$0</span></div>
+      <p><b>Total: <span id="totalCheckout">{{ resumen.total|clp }}</span></b></p>
+      <button class="btn negro ancho" type="submit">Pagar con Webpay</button>
+      <a class="btn claro ancho centrado" href="{% url 'catalogo:inicio' %}?carrito=1">Volver al carrito</a>
+      <p class="nota">Serás redirigida a Webpay (Transbank) para pagar con tarjeta de débito, crédito o prepago.</p>
+    </div>
+  </form>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Muestra la dirección y el costo de envío solo si se elige despacho.
+  (function () {
+    const radios = document.querySelectorAll('input[name="metodo_envio"]');
+    const campo = document.getElementById('campoDireccion');
+    const sub = +document.getElementById('subtotal').dataset.valor;
+    const envioEl = document.getElementById('envio');
+    const despacho = +envioEl.dataset.despacho;
+    const clp = n => '$' + Math.round(n).toLocaleString('es-CL');
+    function actualizar() {
+      const elegido = document.querySelector('input[name="metodo_envio"]:checked');
+      const esDespacho = elegido && elegido.value === 'despacho';
+      campo.classList.toggle('off', !esDespacho);
+      const envio = esDespacho ? despacho : 0;
+      envioEl.textContent = clp(envio);
+      document.getElementById('totalCheckout').textContent = clp(sub + envio);
+    }
+    radios.forEach(r => r.addEventListener('change', actualizar));
+    actualizar();
+  })();
+</script>
+{% endblock %}

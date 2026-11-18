@@ -1,0 +1,47 @@
+{% load i18n admin_urls %}
+{% comment %}
+  Botones al final de cada formulario del panel, con un «?» que explica qué hace cada uno.
+  Mismos nombres de campo que el original de Django, así que el guardado no cambia.
+{% endcomment %}
+<div class="submit-row">
+{% block submit-row %}
+{% if show_save %}
+  <span class="con-ayuda" data-ayuda="Guarda los cambios y vuelve a la lista.">
+    <input type="submit" value="{% translate 'Save' %}" class="default" name="_save">
+    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: guarda los cambios y vuelve a la lista">?</span>
+  </span>
+{% endif %}
+{% if show_save_as_new %}
+  <span class="con-ayuda" data-ayuda="Crea un registro nuevo con estos datos, sin cambiar el original.">
+    <input type="submit" value="{% translate 'Save as new' %}" name="_saveasnew">
+    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: guarda como un registro nuevo">?</span>
+  </span>
+{% endif %}
+{% if show_save_and_add_another %}
+  <span class="con-ayuda" data-ayuda="Guarda y abre un formulario vacío para cargar otro más.">
+    <input type="submit" value="{% translate 'Save and add another' %}" name="_addanother">
+    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: guarda y abre un formulario vacío">?</span>
+  </span>
+{% endif %}
+{% if show_save_and_continue %}
+  <span class="con-ayuda" data-ayuda="Guarda y te deja en esta misma página para seguir revisando.">
+    <input type="submit" value="{% if can_change %}{% translate 'Save and continue editing' %}{% else %}{% translate 'Save and view' %}{% endif %}" name="_continue">
+    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: guarda y sigue en esta página">?</span>
+  </span>
+{% endif %}
+{% if show_close %}
+  {% url opts|admin_urlname:'changelist' as changelist_url %}
+  <span class="con-ayuda" data-ayuda="Vuelve a la lista. Aquí no hay nada que guardar.">
+    <a href="{% add_preserved_filters changelist_url %}" class="closelink">{% translate 'Close' %}</a>
+    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: vuelve a la lista">?</span>
+  </span>
+{% endif %}
+{% if show_delete_link and original %}
+  {% url opts|admin_urlname:'delete' original.pk|admin_urlquote as delete_url %}
+  <span class="con-ayuda eliminar" data-ayuda="Borra este registro. Antes te pedirá confirmar.">
+    <a href="{% add_preserved_filters delete_url %}" class="deletelink">{% translate "Delete" %}</a>
+    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: borra este registro, pide confirmación">?</span>
+  </span>
+{% endif %}
+{% endblock %}
+</div>

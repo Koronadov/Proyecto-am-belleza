@@ -1,0 +1,10 @@
+{% comment %}
+  Botón con «?» de ayuda. Al pasar el mouse por el botón o por el «?» (o al
+  enfocarlo con el teclado / tocarlo en el celular) aparece un globo con «ayuda».
+  Parámetros: url, texto, ayuda, clase (negro | claro | claro chico) y
+  posicion="abajo" para que el globo salga debajo (botones del encabezado).
+{% endcomment %}
+<span class="con-ayuda {{ posicion }}" data-ayuda="{{ ayuda }}">
+  <a class="btn {{ clase }}" href="{{ url }}">{{ texto }}</a>
+  <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: {{ ayuda }}">?</span>
+</span>

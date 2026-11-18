@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% load humanize_clp %}
+
+{% block titulo %}Mis pedidos — AM Belleza{% endblock %}
+
+{% block contenido %}
+<section>
+  <h2>Mis pedidos</h2>
+  {% for pedido in pedidos %}
+    <article class="pedido">
+      <div class="pedido-cabecera">
+        <b>Pedido #{{ pedido.pk }}</b>
+        <span class="estado estado-{{ pedido.estado_pedido }}">{{ pedido.get_estado_pedido_display }}</span>
+      </div>
+      <small>{{ pedido.fecha_pedido|date:"d/m/Y H:i" }} · {{ pedido.get_metodo_envio_display }}
+        {% if pedido.metodo_envio == "despacho" %} · {{ pedido.direccion_envio|default:"sin dirección" }}{% endif %}</small>
+      {% for d in pedido.detalles.all %}
+        <div class="item"><span>{{ d.cantidad }} × {{ d.producto.nombre }}</span><span>{{ d.precio_unitario|clp }} c/u</span></div>
+      {% endfor %}
+      <p><b>Total: {{ pedido.total|clp }}</b></p>
+    </article>
+  {% empty %}
+    <div class="mensaje">
+      <p class="vacio">Todavía no tienes pedidos.</p>
+      <a class="btn negro" href="{% url 'catalogo:producto_list' %}">Ver catálogo</a>
+    </div>
+  {% endfor %}
+</section>
+{% endblock %}
