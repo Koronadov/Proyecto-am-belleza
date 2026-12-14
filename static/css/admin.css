@@ -321,3 +321,66 @@ body.login #container { position: relative; }
                     border: 1px solid var(--borde); }
 .cerrar-productos:hover { background: var(--suave); }
 
+
+/* ===== PEDIDOS: botón «Marcar entregado/enviado» y ventana «¿Seguro…?» (js/admin_pedidos.js) ===== */
+.btn-avanzar { background: var(--boton-oscuro); color: #fff; border: 0; border-radius: 99px; padding: 6px 14px;
+               font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.btn-avanzar:hover { background: var(--azul); }
+.ventana-confirmar h3 { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.icono-advertencia { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+                     background: #f2b705; color: #111; font-family: 'DM Sans', system-ui, sans-serif;
+                     font-size: 18px; font-weight: 700; flex: none; }
+.pregunta-confirmar { font-size: 15px; font-weight: 700; margin: 0 0 8px; }
+.detalle-confirmar { margin: 0 0 10px; font-size: 14px; }
+.alerta-confirmar { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; font-size: 13px;
+                    background: #fff4d6; color: #6b4e00; border: 1px solid #f2d27a; }
+:root[data-tema="oscuro"] .alerta-confirmar { background: #4a3d14; color: #ffe7a3; border-color: #7a6420; }
+.botones-confirmar { display: flex; gap: 10px; margin-top: 14px; }
+.botones-confirmar .cerrar-productos { margin-top: 0; flex: 1; }
+.si-confirmar { flex: 1; padding: 11px 20px; border-radius: 99px; font: inherit; font-size: 13px; font-weight: 700;
+                cursor: pointer; background: #000; color: #fff; border: 0; }
+.si-confirmar:hover { opacity: .85; }
+.si-confirmar:disabled { opacity: .5; cursor: wait; }
+
+/* ===== LISTAS: botón del embudo (al lado de «Buscar») y ventana de filtros =====
+   Ventana con el mismo diseño que «Acceder» de la tienda (.ov / .caja en styles.css).
+   templates/admin/{change_list,search_form,filter}.html + js/admin_filtros.js */
+.btn-filtros { display: inline-flex; align-items: center; gap: 7px; vertical-align: middle; margin-left: 4px;
+  padding: 9px 18px; border-radius: 99px; background: var(--tarjeta); color: var(--texto);
+  border: 1px solid var(--borde); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.btn-filtros:hover, .btn-filtros:focus-visible { background: var(--suave); }
+.btn-filtros.activo { background: var(--azul); color: #fff; border-color: var(--azul); }
+.cuenta-filtros { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px;
+  border-radius: 99px; background: #fff; color: var(--azul); font-size: 11px; }
+.btn-filtros:not(.activo) .cuenta-filtros { background: var(--azul); color: #fff; }
+.cuenta-filtros[hidden] { display: none; }
+.filtros-activos { margin: -4px 0 10px; font-size: 13px; }
+.filtros-activos a { color: var(--enlace); font-weight: 700; }
+
+/* Sin columna lateral: la tabla usa todo el ancho. */
+#changelist.filtered .changelist-form-container { flex: 1 1 100%; }
+.ventana-filtros { position: fixed; inset: 0; z-index: 1000; display: none; place-items: center; padding: 16px; background: #0007; }
+.ventana-filtros.abierta { display: grid; }
+.caja-filtros { background: var(--tarjeta); color: var(--texto); border-radius: 16px; padding: 26px;
+  width: min(420px, 100%); max-height: 90vh; overflow: auto; font-family: 'DM Sans', system-ui, sans-serif; }
+.caja-filtros #changelist-filter { flex: none; width: auto; margin: 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; overflow: visible; position: static; }
+.caja-filtros #changelist-filter h3 { font-family: 'Playfair Display', Georgia, serif; font-weight: 400; font-size: 26px;
+  color: var(--titulo); margin: 0 0 4px; padding: 0; }
+.caja-filtros .nota-filtros { color: var(--gris); font-size: 13px; margin: 0 0 16px; padding: 0; }
+.campo-filtro { margin-bottom: 12px; }
+.campo-filtro label { display: block; font-size: 13px; font-weight: 700; color: var(--texto); margin: 0 0 5px; }
+.select-filtro { position: relative; }
+.select-filtro::after { content: ""; position: absolute; right: 16px; top: 50%; width: 8px; height: 8px; margin-top: -6px;
+  border-right: 2px solid var(--azul); border-bottom: 2px solid var(--azul); transform: rotate(45deg); pointer-events: none; }
+.caja-filtros .select-filtro select { width: 100%; appearance: none; -webkit-appearance: none; cursor: pointer;
+  height: auto; min-height: 44px; line-height: 1.3; padding: 10px 40px 10px 14px; border-radius: 10px; border: 1px solid var(--borde); background: var(--tarjeta);
+  color: var(--texto); font: inherit; font-size: 14px; }
+.caja-filtros .select-filtro select:hover { border-color: var(--azul); }
+.caja-filtros .select-filtro select:focus { border-color: var(--enlace); outline: 2px solid #9fd3ee66; }
+.boton-filtro { display: block; width: 100%; margin-top: 8px; padding: 11px 20px; border-radius: 99px; text-align: center;
+  font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; border: 0; }
+.boton-filtro.negro { background: #000; color: #fff; margin-top: 16px; }
+.boton-filtro.azul, .boton-filtro.azul:link, .boton-filtro.azul:visited { background: var(--azul); color: #fff; }
+.boton-filtro.claro { background: var(--tarjeta); color: var(--texto); border: 1px solid var(--borde); }
+.boton-filtro:hover { opacity: .85; }

@@ -12,8 +12,25 @@ from django.contrib.admin.forms import AdminAuthenticationForm
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 
+from clientes import limites
+
 
 class TiendaLoginForm(AdminAuthenticationForm):
+    def clean(self):
+        """Mismo límite de intentos que la ventana «Acceder» de la tienda y con los
+        mismos contadores (clientes/limites.py): sin esto, /admin/login/ permitía
+        adivinar contraseñas sin límite y saltarse el bloqueo de la tienda."""
+        claves = limites.claves_login(self.request, self.data.get("username") or "")
+        if limites.login_bloqueado(claves):
+            raise ValidationError(limites.MENSAJE_BLOQUEO, code="bloqueado")
+        try:
+            datos = super().clean()
+        except ValidationError:
+            limites.registrar_fallo(claves)
+            raise
+        limites.registrar_exito(claves)
+        return datos
+
     def confirm_login_allowed(self, user):
         super().confirm_login_allowed(user)
         if not getattr(user, "puede_administrar", False):

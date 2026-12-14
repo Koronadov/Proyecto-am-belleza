@@ -9,7 +9,6 @@ import json
 
 from django.contrib.auth import authenticate, get_user_model, login
 from django.contrib.auth.password_validation import validate_password
-from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.http import JsonResponse
@@ -17,10 +16,19 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from . import limites
+
 Usuario = get_user_model()
 
-MAX_INTENTOS = 5
-BLOQUEO_SEGUNDOS = 15 * 60
+# Límites compartidos con /admin/login/ (clientes/limites.py). Se reexportan para
+# los tests y para quien los importe desde aquí.
+MAX_INTENTOS = limites.MAX_INTENTOS
+MAX_INTENTOS_CORREO = limites.MAX_INTENTOS_CORREO
+MAX_INTENTOS_IP = limites.MAX_INTENTOS_IP
+BLOQUEO_SEGUNDOS = limites.BLOQUEO_SEGUNDOS
+# Registro: limita la creación masiva de cuentas y la enumeración de correos.
+MAX_REGISTROS_IP = 10
+VENTANA_REGISTRO_SEGUNDOS = 60 * 60
 
 
 def _datos(request):
@@ -45,11 +53,6 @@ def _destino(request, siguiente):
     return reverse("catalogo:inicio")
 
 
-def _clave_intentos(request, email):
-    ip = request.META.get("REMOTE_ADDR", "")
-    return f"login-fallidos:{ip}:{email.lower()}"
-
-
 @require_POST
 def acceder(request):
     datos = _datos(request)
@@ -58,20 +61,17 @@ def acceder(request):
     if not email or not password:
         return JsonResponse({"error": "Ingresa tu correo y contraseña."}, status=400)
 
-    clave = _clave_intentos(request, email)
-    if cache.get(clave, 0) >= MAX_INTENTOS:
-        return JsonResponse(
-            {"error": "Demasiados intentos fallidos. Espera 15 minutos e inténtalo de nuevo."},
-            status=429,
-        )
+    claves = limites.claves_login(request, email)
+    if limites.login_bloqueado(claves):
+        return JsonResponse({"error": limites.MENSAJE_BLOQUEO}, status=429)
 
     usuario = authenticate(request, email=email, password=password)
     if usuario is None:
-        cache.set(clave, cache.get(clave, 0) + 1, BLOQUEO_SEGUNDOS)
+        limites.registrar_fallo(claves)
         # Mensaje genérico: no revela si el correo existe.
         return JsonResponse({"error": "Correo o contraseña incorrectos."}, status=401)
 
-    cache.delete(clave)
+    limites.registrar_exito(claves)
     login(request, usuario)
     return JsonResponse(
         {
@@ -84,6 +84,13 @@ def acceder(request):
 
 @require_POST
 def registro(request):
+    clave_registro = f"registros:{limites.ip_cliente(request)}"
+    if limites.superado(clave_registro, MAX_REGISTROS_IP):
+        return JsonResponse(
+            {"error": "Demasiados intentos de registro. Inténtalo de nuevo más tarde."}, status=429
+        )
+    limites.sumar(clave_registro, VENTANA_REGISTRO_SEGUNDOS)
+
     datos = _datos(request)
     nombre = _texto(datos, "nombre")
     email = _texto(datos, "email").lower()

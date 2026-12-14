@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block titulo %}Redirigiendo a Webpay — AM Belleza{% endblock %}
 
@@ -19,5 +20,5 @@
 {% block pie %}<footer><p class="pie-final">© {% now "Y" %} AM Belleza</p></footer>{% endblock %}
 
 {% block scripts %}
-<script>document.getElementById('formWebpay').submit();</script>
+<script src="{% static 'js/webpay_redirigir.js' %}"></script>
 {% endblock %}

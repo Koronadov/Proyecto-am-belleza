@@ -1,16 +1,54 @@
 import json
 
+from django import forms
 from django.contrib import admin, messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Count, Q, Sum
 from django.http import JsonResponse
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
+from django.templatetags.static import static
 from django.urls import path, reverse
 from django.utils.html import format_html
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
+from . import stock
 from .models import Carrito, DetalleCarrito, DetallePedido, MovimientoFinanciero, Pedido
+
+
+class PedidoForm(forms.ModelForm):
+    """Transiciones permitidas desde el panel (B3). El pago lo decide Webpay: aquí solo
+    se puede marcar como reembolsado un pago aprobado, y un pedido sin pago aprobado
+    solo puede quedar pendiente o cancelado (no se despacha sin cobro)."""
+
+    class Meta:
+        model = Pedido
+        fields = ("estado_pedido", "estado_pago")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "estado_pedido" in self.fields:
+            self.fields["estado_pedido"].help_text = (
+                "Pagado → Preparando → Listo se ajusta solo con «Ver productos». "
+                "Desde aquí puedes marcar Enviado, Entregado o Cancelado."
+            )
+
+    def clean(self):
+        datos = super().clean()
+        antes_pago = self.instance.estado_pago
+        pago = datos.get("estado_pago", antes_pago)
+        pedido = datos.get("estado_pedido", self.instance.estado_pedido)
+        if pago != antes_pago and not (
+            antes_pago == Pedido.EstadoPago.APROBADO and pago == Pedido.EstadoPago.REEMBOLSADO
+        ):
+            self.add_error("estado_pago", "El estado del pago lo registra Webpay. Desde el panel "
+                                          "solo se puede marcar como reembolsado un pago aprobado.")
+        pagado = pago in (Pedido.EstadoPago.APROBADO, Pedido.EstadoPago.REEMBOLSADO)
+        if not pagado and pedido not in (Pedido.Estado.PENDIENTE, Pedido.Estado.CANCELADO):
+            self.add_error("estado_pedido", "Un pedido sin pago aprobado solo puede quedar "
+                                            "pendiente o cancelado.")
+        return datos
 
 
 def _pesos(valor):
@@ -57,6 +95,7 @@ class PedidoAdmin(admin.ModelAdmin):
         "metodo_envio",
         "estado_pedido",
         "estado_pago",
+        "accion_entrega",
     )
     list_display_links = ("id", "nombre_comprador")
     list_filter = (PorGuardarFilter, "estado_pedido", "estado_pago", "metodo_envio", "fecha_pedido")
@@ -90,8 +129,16 @@ class PedidoAdmin(admin.ModelAdmin):
         "fecha_pago",
     )
 
+    form = PedidoForm
+
     def has_add_permission(self, request):
         return False
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        # Cancelar a mano un pedido sin pago devuelve su reserva de stock (M2).
+        if obj.estado_pedido == Pedido.Estado.CANCELADO and obj.estado_pago != Pedido.EstadoPago.APROBADO:
+            stock.liberar(obj)
 
     actions = ["eliminar_sin_pago"]
 
@@ -155,7 +202,8 @@ class PedidoAdmin(admin.ModelAdmin):
         )
 
     class Media:
-        js = ("js/admin_pedidos.js",)
+        # ?v= obliga al navegador a descargar la versión nueva tras cada cambio.
+        js = (static("js/admin_pedidos.js") + "?v=2",)
 
     @admin.display(description="productos")
     def productos(self, obj):
@@ -187,6 +235,11 @@ class PedidoAdmin(admin.ModelAdmin):
                 "<int:pk>/productos/<int:detalle_id>/listo/",
                 self.admin_site.admin_view(self.marcar_listo),
                 name="pedidos_pedido_marcar_listo",
+            ),
+            path(
+                "<int:pk>/avanzar/",
+                self.admin_site.admin_view(self.avanzar_entrega),
+                name="pedidos_pedido_avanzar",
             ),
         ]
         return propias + super().get_urls()
@@ -240,6 +293,69 @@ class PedidoAdmin(admin.ModelAdmin):
 
         return require_POST(vista)(request)
 
+    # --- Botón de entrega en la lista («Marcar entregado» / «Marcar enviado») -------
+    @admin.display(description="entrega")
+    def accion_entrega(self, obj):
+        """Un solo botón según el método de envío: retiro en tienda → Entregado;
+        despacho → Enviado y luego Entregado. Pide confirmación (js/admin_pedidos.js)."""
+        destino = obj.siguiente_estado_entrega
+        if destino is None:
+            return "—"
+        nombre = Pedido.Estado(destino).label
+        if obj.metodo_envio == Pedido.MetodoEnvio.RETIRO:
+            detalle = "Hazlo solo cuando la clienta ya retiró sus productos en la tienda."
+        elif destino == Pedido.Estado.ENVIADO:
+            detalle = "Hazlo solo cuando el pedido ya salió a despacho."
+        else:
+            detalle = "Hazlo solo cuando la clienta ya recibió el pedido en su domicilio."
+        lineas = getattr(obj, "_lineas", None)
+        listos = getattr(obj, "_listos", None)
+        if lineas is None:
+            lineas = obj.detalles.count()
+            listos = obj.detalles.filter(preparado=True).count()
+        faltan = (lineas or 0) - (listos or 0)
+        alerta = (
+            f"Ojo: aún faltan {faltan} de {lineas} productos por marcar como listos."
+            if obj.estado_pedido in Pedido.ESTADOS_EN_PREPARACION and faltan > 0 else ""
+        )
+        return format_html(
+            '<button type="button" class="btn-avanzar" data-url="{}" data-estado="{}" '
+            'data-nombre="{}" data-pregunta="{}" data-detalle="{}" data-alerta="{}">Marcar {}</button>',
+            reverse("admin:pedidos_pedido_avanzar", args=[obj.pk]),
+            destino,
+            nombre,
+            f"¿Seguro que quieres marcar el pedido #{obj.pk} de {obj.nombre_comprador} como «{nombre}»?",
+            detalle,
+            alerta,
+            nombre.lower(),
+        )
+
+    def avanzar_entrega(self, request, pk):
+        """POST estado=<destino>. Solo aplica si coincide con el paso que corresponde
+        ahora (evita dobles clics o una lista desactualizada)."""
+        pedido = get_object_or_404(Pedido, pk=pk)
+        if not self.has_change_permission(request, pedido):
+            raise PermissionDenied
+
+        def vista(r):
+            volver = r.POST.get("volver", "")
+            if not url_has_allowed_host_and_scheme(volver, allowed_hosts={r.get_host()},
+                                                   require_https=r.is_secure()):
+                volver = reverse("admin:pedidos_pedido_changelist")
+            destino = pedido.siguiente_estado_entrega
+            if destino is None or r.POST.get("estado") != destino:
+                self.message_user(r, f"El pedido #{pedido.pk} ya cambió de estado o no se puede "
+                                     "avanzar. Revisa la lista actualizada.", messages.WARNING)
+                return redirect(volver)
+            pedido.estado_pedido = destino
+            pedido.save(update_fields=["estado_pedido"])
+            self.log_change(r, pedido, [{"changed": {"fields": ["estado_pedido"]}}])
+            self.message_user(r, f"Pedido #{pedido.pk} marcado como «{pedido.get_estado_pedido_display()}».",
+                              messages.SUCCESS)
+            return redirect(volver)
+
+        return require_POST(vista)(request)
+
     @admin.display(description="unidades", ordering="_unidades")
     def unidades(self, obj):
         return obj._unidades or 0
@@ -276,6 +392,15 @@ class CarritoAdmin(admin.ModelAdmin):
 
 @admin.register(MovimientoFinanciero)
 class MovimientoFinancieroAdmin(admin.ModelAdmin):
+    """Registro contable: se pueden añadir gastos o ingresos, pero no modificar ni borrar
+    lo registrado (B3). Una corrección se hace con un movimiento nuevo de signo contrario."""
+
     list_display = ("fecha", "tipo", "categoria", "monto", "pedido")
     list_filter = ("tipo", "fecha")
     search_fields = ("categoria", "descripcion")
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

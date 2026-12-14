@@ -53,10 +53,15 @@ def pedido_id_desde_orden(orden):
     return None
 
 
-def crear_transaccion(pedido, session_id, return_url):
-    """Devuelve {"token": ..., "url": ...}. Lanza TransbankError si falla."""
+def crear_transaccion(pedido, return_url):
+    """Devuelve {"token": ..., "url": ...}. Lanza TransbankError si falla.
+
+    El session_id de Transbank es pedido.sesion_pago (aleatorio, propio del pedido):
+    nunca la clave de sesión de Django, que Transbank guarda y devuelve."""
+    if not pedido.sesion_pago:
+        raise ValueError("El pedido no tiene sesion_pago.")
     return _transaccion().create(
-        orden_de_compra(pedido), session_id[:61] or "invitado", int(pedido.total), return_url
+        orden_de_compra(pedido), pedido.sesion_pago, int(pedido.total), return_url
     )
 
 
@@ -72,4 +77,6 @@ def aprobado(respuesta, pedido):
         and respuesta.get("status") == "AUTHORIZED"
         and respuesta.get("buy_order") == orden_de_compra(pedido)
         and int(respuesta.get("amount") or 0) == int(pedido.total)
+        # Pedidos creados antes de existir sesion_pago no lo tienen: solo se compara si hay.
+        and (not pedido.sesion_pago or respuesta.get("session_id") == pedido.sesion_pago)
     )

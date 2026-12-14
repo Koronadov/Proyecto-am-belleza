@@ -314,3 +314,188 @@ class ContactoTests(TestCase):
             "maps?q=Apoquindo%207486%2C%20Las%20Condes", "peluquería profesional",
         ]:
             self.assertContains(r, texto)
+
+
+# ---------------------------------------------------------------------------
+# Remediación M4: Pillow actualizado y validación del contenido real de las imágenes
+# ---------------------------------------------------------------------------
+from unittest import mock
+
+import PIL
+
+from .forms import ImagenSeguraField
+from .validators import MAX_LADO_PX
+
+
+def imagen(formato, nombre, tamano=(20, 20)):
+    buffer = io.BytesIO()
+    Image.new("RGB", tamano, "pink").save(buffer, format=formato)
+    return SimpleUploadedFile(nombre, buffer.getvalue())
+
+
+@override_settings(MEDIA_ROOT=MEDIA_TEMPORAL)
+class M4ImagenesTests(TestCase):
+    def validar(self, archivo):
+        return ImagenSeguraField().clean(archivo)
+
+    def rechaza(self, archivo, texto):
+        with self.assertRaises(ValidationError) as e:
+            self.validar(archivo)
+        self.assertIn(texto, " ".join(e.exception.messages))
+
+    def test_version_de_pillow_corregida(self):
+        mayor = int(PIL.__version__.split(".")[0])
+        self.assertGreaterEqual(mayor, 13, PIL.__version__)
+
+    def test_acepta_jpg_jpeg_png_y_webp_validos(self):
+        for formato, nombre in [("JPEG", "a.jpg"), ("JPEG", "b.JPEG"), ("PNG", "c.png"), ("WEBP", "d.webp")]:
+            with self.subTest(nombre=nombre):
+                archivo = self.validar(imagen(formato, nombre))
+                self.assertEqual(archivo.content_type, Image.MIME[formato])
+                self.assertEqual(archivo.tell(), 0)  # listo para guardarse
+
+    def test_rechaza_png_renombrado_a_jpg(self):
+        self.rechaza(imagen("PNG", "foto.jpg"), "su contenido es PNG")
+
+    def test_rechaza_formatos_no_permitidos_renombrados(self):
+        for formato in ("TIFF", "GIF", "BMP"):
+            with self.subTest(formato=formato):
+                self.rechaza(imagen(formato, "foto.jpg"), "no es una imagen JPG, PNG o WEBP válida")
+
+    def test_eps_renombrado_nunca_llega_a_ghostscript(self):
+        eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nshowpage\n"
+        with mock.patch("PIL.EpsImagePlugin.Ghostscript") as ghostscript:
+            self.rechaza(SimpleUploadedFile("x.jpg", eps), "no es una imagen")
+        ghostscript.assert_not_called()
+
+    def test_rechaza_archivos_malformados(self):
+        jpeg = imagen("JPEG", "a.jpg", (200, 200)).read()
+        png = imagen("PNG", "a.png", (200, 200)).read()
+        casos = {
+            "jpeg truncado": SimpleUploadedFile("t.jpg", jpeg[: len(jpeg) // 2]),
+            "png truncado": SimpleUploadedFile("t.png", png[: len(png) // 2]),
+            "solo cabecera": SimpleUploadedFile("t.png", png[:40]),
+            "texto": SimpleUploadedFile("t.webp", b"no soy una imagen"),
+            "vacio": SimpleUploadedFile("t.jpg", b""),
+        }
+        for caso, archivo in casos.items():
+            with self.subTest(caso=caso), self.assertRaises(ValidationError):
+                self.validar(archivo)
+
+    def test_rechaza_dimensiones_excesivas_sin_decodificar(self):
+        ancho = imagen("PNG", "ancha.png", (MAX_LADO_PX + 1, 1))
+        with mock.patch("PIL.ImageFile.ImageFile.load") as load:
+            self.rechaza(ancho, f"máximo es {MAX_LADO_PX} px")
+        load.assert_not_called()
+
+    def test_bomba_de_descompresion(self):
+        # PNG de 5000×5000 (25 MP, en el límite) pasa; uno de 5001×5000 no.
+        self.validar(imagen("PNG", "ok.png", (5000, 5000)))
+        self.rechaza(imagen("PNG", "bomba.png", (5001, 5000)), "máximo")
+
+    def test_rechaza_extension_no_permitida(self):
+        self.rechaza(imagen("PNG", "a.svg"), "Formato no permitido")
+
+    def test_admin_usa_la_validacion_en_foto_principal_y_galeria(self):
+        admin_ = get_user_model().objects.create_superuser(email="m4@am.cl", password="ClaveSegura.2026", nombre="A")
+        self.client.force_login(admin_)
+        p = crear_producto()
+        url = reverse("admin:catalogo_producto_change", args=[p.pk])
+        base = FotosTests._formulario(None, p)
+        r = self.client.post(url, {**base, "imagen": imagen("GIF", "gif.jpg")})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "no es una imagen JPG, PNG o WEBP válida")
+        r = self.client.post(url, {**base, "fotos-TOTAL_FORMS": "1", "fotos-0-imagen": imagen("PNG", "g.webp"),
+                                   "fotos-0-orden": "0"})
+        self.assertContains(r, "su contenido es PNG")
+        p.refresh_from_db()
+        self.assertFalse(p.imagen)
+        self.assertEqual(p.fotos.count(), 0)
+        r = self.client.post(url, {**base, "imagen": imagen("WEBP", "ok.webp")})
+        self.assertEqual(r.status_code, 302)
+        p.refresh_from_db()
+        self.assertTrue(p.imagen.name.endswith(".webp"))
+
+
+# ---------------------------------------------------------------------------
+# Remediación B3: stock desde el panel (ajuste + historial) y auditoría inmutable
+# ---------------------------------------------------------------------------
+from .models import HistorialInventario
+
+
+class B3StockPanelTests(TestCase):
+    def setUp(self):
+        self.admin = get_user_model().objects.create_superuser(
+            email="b3@am.cl", password="ClaveSegura.2026", nombre="Admin"
+        )
+        self.client.force_login(self.admin)
+        self.p = crear_producto()  # stock 10
+
+    def guardar(self, stock, mostrado):
+        datos = FotosTests._formulario(None, self.p)
+        datos.update({"stock": str(stock), "initial-stock": str(mostrado)})
+        return self.client.post(reverse("admin:catalogo_producto_change", args=[self.p.pk]), datos)
+
+    def test_ajuste_no_pisa_reservas_hechas_mientras_se_editaba(self):
+        Producto.objects.filter(pk=self.p.pk).update(stock=8)  # una compra web reservó 2
+        r = self.guardar(15, mostrado=10)  # la admin sumó 5 a lo que veía
+        self.assertEqual(r.status_code, 302)
+        self.p.refresh_from_db()
+        self.assertEqual(self.p.stock, 13)
+        h = HistorialInventario.objects.get()
+        self.assertEqual((h.tipo_movimiento, h.cantidad, h.usuario), ("ajuste", 5, self.admin))
+
+    def test_sin_tocar_el_stock_no_lo_cambia(self):
+        Producto.objects.filter(pk=self.p.pk).update(stock=8)
+        self.guardar(10, mostrado=10)  # cambia otra cosa, deja el stock como lo vio
+        self.p.refresh_from_db()
+        self.assertEqual(self.p.stock, 8)
+        self.assertFalse(HistorialInventario.objects.exists())
+
+    def test_ajuste_nunca_deja_stock_negativo(self):
+        Producto.objects.filter(pk=self.p.pk).update(stock=1)
+        self.guardar(0, mostrado=10)  # quitó 10, pero solo quedaba 1
+        self.p.refresh_from_db()
+        self.assertEqual(self.p.stock, 0)
+        self.assertEqual(HistorialInventario.objects.get().cantidad, -1)
+
+    def test_edicion_rapida_de_la_lista_tambien_ajusta(self):
+        Producto.objects.filter(pk=self.p.pk).update(stock=8)
+        datos = {
+            "form-TOTAL_FORMS": "1", "form-INITIAL_FORMS": "1", "form-0-id": str(self.p.pk),
+            "form-0-precio_venta": "4990", "form-0-stock": "12", "initial-form-0-stock": "10",
+            "form-0-activo": "on", "_save": "Guardar",
+        }
+        r = self.client.post(reverse("admin:catalogo_producto_changelist"), datos)
+        self.assertEqual(r.status_code, 302)
+        self.p.refresh_from_db()
+        self.assertEqual(self.p.stock, 10)  # 8 + (12 - 10)
+
+    def test_producto_nuevo_registra_stock_inicial(self):
+        datos = FotosTests._formulario(None, self.p)
+        datos.update({"nombre": "Nuevo", "stock": "7"})
+        self.client.post(reverse("admin:catalogo_producto_add"), datos)
+        nuevo = Producto.objects.get(nombre="Nuevo")
+        self.assertEqual(nuevo.stock, 7)
+        self.assertEqual(HistorialInventario.objects.get(producto=nuevo).tipo_movimiento, "entrada")
+
+    def test_historial_no_se_modifica_ni_se_borra(self):
+        h = HistorialInventario.objects.create(producto=self.p, tipo_movimiento="ajuste", cantidad=1)
+        url = reverse("admin:catalogo_historialinventario_change", args=[h.pk])
+        self.client.post(url, {"producto": self.p.pk, "tipo_movimiento": "salida", "cantidad": 99})
+        h.refresh_from_db()
+        self.assertEqual(h.cantidad, 1)
+        r = self.client.post(reverse("admin:catalogo_historialinventario_delete", args=[h.pk]), {"post": "yes"})
+        self.assertEqual(r.status_code, 403)
+        self.assertTrue(HistorialInventario.objects.filter(pk=h.pk).exists())
+
+
+class BusquedaLargaTests(TestCase):
+    """Auditoría 2026-12-14: la búsqueda recorre el catálogo en Python; se acota el texto."""
+
+    def test_rechaza_busquedas_demasiado_largas(self):
+        from .views import MAX_LARGO_BUSQUEDA
+
+        r = self.client.get(reverse("catalogo:buscar"), {"q": "a" * (MAX_LARGO_BUSQUEDA + 1)})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.get(reverse("catalogo:buscar"), {"q": "a" * MAX_LARGO_BUSQUEDA}).status_code, 200)

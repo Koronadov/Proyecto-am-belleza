@@ -1,0 +1,36 @@
+{% extends "admin/change_list.html" %}
+{% load i18n static admin_list %}
+{% comment %}
+  Listas del panel: los filtros ya no van en la columna lateral. El botón del embudo
+  (al lado de «Buscar», ver admin/search_form.html) abre una ventana como la de
+  «Acceder» de la tienda, con un desplegable por filtro (admin/filter.html).
+{% endcomment %}
+
+{% block extrahead %}{{ block.super }}
+<script src="{% static 'js/admin_filtros.js' %}?v=3" defer></script>
+{% endblock %}
+
+{% block search %}
+  {% if cl.search_fields %}{% search_form cl %}
+  {% elif cl.has_filters %}<div id="toolbar">{% include "admin/includes/boton_filtros.html" %}</div>{% endif %}
+  {% if cl.has_active_filters %}<p class="filtros-activos"><a href="{{ cl.clear_all_filters_qs }}">✕ Quitar filtros</a></p>{% endif %}
+{% endblock %}
+
+{% block filters %}
+  {% if cl.has_filters %}
+  <div class="ventana-filtros" id="ventanaFiltros" hidden>
+    <div class="caja-filtros" role="dialog" aria-modal="true" aria-labelledby="changelist-filter-header">
+      <nav id="changelist-filter" aria-labelledby="changelist-filter-header">
+        <h3 id="changelist-filter-header">Filtros</h3>
+        <p class="nota-filtros">Elige una o varias opciones y pulsa «Aplicar filtros».</p>
+        {% for spec in cl.filter_specs %}{% admin_list_filter cl spec %}{% endfor %}
+        <button type="button" class="boton-filtro negro aplicar-filtros">Aplicar filtros</button>
+        {% if cl.has_active_filters %}
+          <a class="boton-filtro azul" href="{{ cl.clear_all_filters_qs }}">Quitar filtros</a>
+        {% endif %}
+        <button type="button" class="boton-filtro claro cerrar-filtros">Cerrar</button>
+      </nav>
+    </div>
+  </div>
+  {% endif %}
+{% endblock %}

@@ -76,6 +76,7 @@ def _sin_tildes(texto):
 
 
 MAX_RESULTADOS = 24
+MAX_LARGO_BUSQUEDA = 100
 
 
 @require_GET
@@ -89,6 +90,9 @@ def buscar(request):
     texto = (request.GET.get("q") or "").strip()
     if len(texto) < 2:
         return JsonResponse({"error": "Escribe al menos 2 letras para buscar."}, status=400)
+    if len(texto) > MAX_LARGO_BUSQUEDA:
+        # Cada búsqueda recorre el catálogo en Python: un texto enorme solo gasta CPU.
+        return JsonResponse({"error": "La búsqueda es demasiado larga."}, status=400)
 
     productos = productos_publicos()
     codigo = normalizar_codigo_barras(texto)

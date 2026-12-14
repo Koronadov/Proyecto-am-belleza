@@ -5,6 +5,8 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 from django.utils import timezone
 
 from catalogo.models import Producto
@@ -103,6 +105,12 @@ class Pedido(models.Model):
         max_length=20, choices=EstadoPago, default=EstadoPago.PENDIENTE
     )
     transaccion_id = models.CharField(max_length=100, blank=True, db_index=True)
+    # session_id que se envía a Transbank: aleatorio y propio del pedido. Nunca la
+    # clave de sesión de Django (esa es la credencial de la cookie de la clienta).
+    sesion_pago = models.CharField(max_length=61, blank=True)
+    # True mientras las unidades del pedido están descontadas de Producto.stock:
+    # se reservan al crear el pedido y se devuelven si el pago no se concreta.
+    stock_descontado = models.BooleanField(default=False)
     # Comprobante de Webpay (se llenan solo cuando el pago queda aprobado).
     codigo_autorizacion = models.CharField("código de autorización", max_length=20, blank=True)
     tarjeta_final = models.CharField("últimos dígitos de la tarjeta", max_length=4, blank=True)
@@ -141,6 +149,21 @@ class Pedido(models.Model):
 
     # Estados que se ajustan solos al marcar productos como «Listo».
     ESTADOS_EN_PREPARACION = (Estado.PAGADO, Estado.PREPARANDO, Estado.LISTO)
+
+    @property
+    def siguiente_estado_entrega(self):
+        """Paso de entrega que toca ahora (botón de la lista del panel), o None.
+        Solo pedidos con pago aprobado. Retiro en tienda: → Entregado.
+        Despacho: → Enviado → Entregado."""
+        if self.estado_pago != self.EstadoPago.APROBADO:
+            return None
+        if self.estado_pedido in self.ESTADOS_EN_PREPARACION:
+            if self.metodo_envio == self.MetodoEnvio.RETIRO:
+                return self.Estado.ENTREGADO
+            return self.Estado.ENVIADO
+        if self.estado_pedido == self.Estado.ENVIADO and self.metodo_envio == self.MetodoEnvio.DESPACHO:
+            return self.Estado.ENTREGADO
+        return None
 
     def actualizar_estado_preparacion(self):
         """Ninguno listo → Pagado; algunos → Preparando; todos → Listo para entregar.
@@ -224,3 +247,13 @@ class MovimientoFinanciero(models.Model):
 
     def __str__(self):
         return f"{self.get_tipo_display()} ${self.monto} — {self.categoria}"
+
+
+@receiver(pre_delete, sender=Pedido)
+def _pedido_eliminado(sender, instance, **kwargs):
+    """Un pedido sin pago que se elimina (panel) devuelve el stock que tenía reservado.
+    También se ejecuta con queryset.delete() (acción «Eliminar pedidos sin pago»)."""
+    if instance.stock_descontado and instance.estado_pago != Pedido.EstadoPago.APROBADO:
+        from .stock import liberar
+
+        liberar(instance)

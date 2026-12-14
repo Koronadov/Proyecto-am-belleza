@@ -1,5 +1,6 @@
 import json
 import logging
+import secrets
 from datetime import datetime
 
 from django.conf import settings
@@ -16,9 +17,10 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from catalogo.models import HistorialInventario, Producto
 from catalogo.views import pesos
+from clientes import limites
 
 from . import carrito as servicio
-from . import webpay
+from . import stock, webpay
 from .forms import CheckoutForm
 from .models import DetallePedido, MovimientoFinanciero, Pedido
 
@@ -28,6 +30,12 @@ log = logging.getLogger(__name__)
 # y, una vez aprobados, descontar del carrito lo comprado.
 SESION_PEDIDOS = "pedidos_webpay"
 SESION_DESCONTADOS = "pedidos_descontados"
+
+# Cada checkout reserva stock durante 30 minutos sin pagar. Sin límite, cualquiera
+# (incluso sin cuenta) podría dejar la tienda «sin stock» con pedidos que nunca paga
+# (auditoría 2026-12-14, N3).
+MAX_CHECKOUTS_IP = 5
+VENTANA_CHECKOUT_SEGUNDOS = Pedido.MINUTOS_ANTES_DE_ELIMINAR * 60
 
 TIPOS_PAGO = {
     "VD": "Débito",
@@ -92,6 +100,10 @@ def modificar_carrito(request, accion):
         cantidad += actual
 
     maximo = servicio.tope(producto)
+    if cantidad > maximo and stock.liberar_vencidas():
+        # Había reservas de pagos abandonados: el stock real puede ser mayor.
+        producto.refresh_from_db()
+        maximo = servicio.tope(producto)
     if cantidad > maximo:
         mensaje = (
             f"Solo quedan {maximo} unidades de {producto.nombre}."
@@ -131,16 +143,19 @@ def _costo_envio(metodo):
     return settings.COSTO_DESPACHO if metodo == Pedido.MetodoEnvio.DESPACHO else 0
 
 
-@transaction.atomic
 def _crear_pedido(request, carrito, datos):
-    """Congela el carrito en un Pedido pendiente de pago. El stock se descuenta
-    recién cuando Webpay aprueba el pago. Devuelve (pedido, error)."""
+    """Congela el carrito en un Pedido pendiente de pago y RESERVA su stock (se
+    descuenta ya; vuelve si el pago no se concreta). Devuelve (pedido, error)."""
     detalles = list(carrito.detalles.select_related("producto").order_by("id"))
-    for d in detalles:
-        p = d.producto
-        if not p.activo or d.cantidad > p.stock:
-            return None, f"Ya no queda stock suficiente de {p.nombre}. Revisa tu carrito."
+    try:
+        with transaction.atomic():
+            stock.descontar(stock.lineas_de(detalles))
+            return _guardar_pedido(request, detalles, datos), None
+    except stock.StockInsuficiente as e:
+        return None, f"Ya no queda stock suficiente de {e.nombre}. Revisa tu carrito."
 
+
+def _guardar_pedido(request, detalles, datos):
     subtotal = sum(pesos(d.producto.precio_venta) * d.cantidad for d in detalles)
     envio = _costo_envio(datos["metodo_envio"])
     pedido = Pedido.objects.create(
@@ -154,6 +169,8 @@ def _crear_pedido(request, carrito, datos):
         subtotal=subtotal,
         costo_envio=envio,
         total=subtotal + envio,
+        sesion_pago=secrets.token_urlsafe(32),
+        stock_descontado=True,
     )
     DetallePedido.objects.bulk_create(
         DetallePedido(
@@ -165,7 +182,7 @@ def _crear_pedido(request, carrito, datos):
         )
         for d in detalles
     )
-    return pedido, None
+    return pedido
 
 
 @never_cache
@@ -180,24 +197,26 @@ def checkout(request):
 
     if request.method == "POST":
         form = CheckoutForm(request.POST)
-        if form.is_valid():
+        clave_checkout = f"checkouts:{limites.ip_cliente(request)}"
+        if form.is_valid() and limites.superado(clave_checkout, MAX_CHECKOUTS_IP):
+            form.add_error(None, "Iniciaste demasiados pagos seguidos. Espera unos minutos "
+                                 "y vuelve a intentarlo.")
+        elif form.is_valid():
+            stock.liberar_vencidas()  # devuelve reservas de pagos abandonados
             pedido, error = _crear_pedido(request, carrito, form.cleaned_data)
+            if not error:
+                limites.sumar(clave_checkout, VENTANA_CHECKOUT_SEGUNDOS)
             if error:
                 form.add_error(None, error)
             else:
-                if not request.session.session_key:
-                    request.session.save()
                 try:
                     respuesta = webpay.crear_transaccion(
                         pedido,
-                        request.session.session_key,
                         request.build_absolute_uri(reverse("pedidos:webpay_retorno")),
                     )
                 except webpay.TransbankError as e:
                     log.error("Webpay create falló para pedido %s: %s", pedido.pk, e)
-                    pedido.estado_pedido = Pedido.Estado.CANCELADO
-                    pedido.estado_pago = Pedido.EstadoPago.RECHAZADO
-                    pedido.save(update_fields=["estado_pedido", "estado_pago"])
+                    _cancelar(pedido, Pedido.EstadoPago.RECHAZADO)
                     form.add_error(None, "No pudimos conectar con Webpay. Intenta nuevamente en unos minutos.")
                 else:
                     pedido.transaccion_id = respuesta["token"]
@@ -242,12 +261,10 @@ def _aprobar(pedido, respuesta):
     pedido.fecha_pago = _fecha_transbank(respuesta.get("transaction_date"))
     pedido.save()
 
+    # El stock ya se descontó al reservar (stock.descontar): aquí solo se registra la venta.
     for d in pedido.detalles.all():
-        producto = Producto.objects.select_for_update().get(pk=d.producto_id)
-        producto.stock = max(producto.stock - d.cantidad, 0)
-        producto.save(update_fields=["stock"])
         HistorialInventario.objects.create(
-            producto=producto,
+            producto_id=d.producto_id,
             usuario=pedido.usuario,
             tipo_movimiento=HistorialInventario.TipoMovimiento.SALIDA,
             cantidad=d.cantidad,
@@ -267,7 +284,10 @@ def _aprobar(pedido, respuesta):
     )
 
 
+@transaction.atomic
 def _cancelar(pedido, estado_pago):
+    """Cancela el pedido y devuelve al stock lo reservado (una sola vez)."""
+    stock.liberar(pedido)
     pedido.estado_pago = estado_pago
     pedido.estado_pedido = Pedido.Estado.CANCELADO
     pedido.save(update_fields=["estado_pago", "estado_pedido"])
@@ -312,6 +332,15 @@ def webpay_retorno(request):
             pedido.estado_pedido == Pedido.Estado.PENDIENTE
             and pedido.estado_pago == Pedido.EstadoPago.PENDIENTE
         ):
+            if token_ws and not tbk_token and not pedido.stock_descontado:
+                # Pedido creado antes de la reserva de stock: se descuenta ahora, ANTES
+                # del commit. Si ya no alcanza, no se confirma y Transbank no cobra.
+                try:
+                    stock.reservar_pedido(pedido, solo_activos=False)
+                except stock.StockInsuficiente:
+                    log.warning("Pedido %s sin stock al volver de Webpay: no se confirma.", pedido.pk)
+                    _cancelar(pedido, Pedido.EstadoPago.RECHAZADO)
+                    return redirect("pedidos:resultado", pedido_id=pedido.pk)
             if token_ws and not tbk_token:
                 try:
                     respuesta = webpay.confirmar(token_ws)

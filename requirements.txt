@@ -1,5 +1,5 @@
-Django>=5.2,<6.0          # LTS, soporte hasta abril 2028
+Django>=5.2.20,<6.0       # LTS hasta abril 2028. 5.2.20 corrige 9 CVE de 5.2.18 (auditoría 2026-12-14)
 psycopg[binary]>=3.2      # driver PostgreSQL recomendado por Django 5.x
 django-environ>=0.11      # lee la configuracion desde .env
-Pillow>=11.0              # requerido por ImageField (fotos de productos)
+Pillow>=13.0.0,<14        # ImageField (fotos). 13.0.0 corrige CVEs de 12.x (auditoría M4)
 transbank-sdk>=6.1,<7  # Webpay Plus (pagos con tarjeta)

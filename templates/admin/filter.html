@@ -1,0 +1,15 @@
+{% comment %}
+  Cada filtro del panel como un desplegable decorado dentro de la ventana de filtros.
+  value = la URL de esa opción; data-params = los parámetros que maneja este filtro,
+  para combinar varios al pulsar «Aplicar filtros» (js/admin_filtros.js).
+{% endcomment %}
+<div class="campo-filtro">
+  <label for="filtro-{{ spec.title|slugify }}">{{ title|capfirst }}</label>
+  <div class="select-filtro">
+    <select id="filtro-{{ spec.title|slugify }}" data-params="{{ spec.expected_parameters|join:',' }}">
+      {% for choice in choices %}
+        <option value="{{ choice.query_string|iriencode }}"{% if choice.selected %} selected{% endif %}>{{ choice.display }}</option>
+      {% endfor %}
+    </select>
+  </div>
+</div>

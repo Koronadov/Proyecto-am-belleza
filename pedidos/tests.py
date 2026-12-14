@@ -291,6 +291,7 @@ class PedidosAdminTests(TestCase):
 # ---------------------------------------------------------------------------
 from unittest import mock
 
+from django.core.cache import cache
 from django.test import override_settings
 
 from catalogo.models import HistorialInventario
@@ -303,7 +304,7 @@ from .models import MovimientoFinanciero
 def respuesta_commit(pedido, **cambios):
     datos = {
         "vci": "TSY", "amount": int(pedido.total), "status": "AUTHORIZED",
-        "buy_order": f"AM{pedido.pk}", "session_id": "s",
+        "buy_order": f"AM{pedido.pk}", "session_id": pedido.sesion_pago,
         "card_detail": {"card_number": "6623"}, "accounting_date": "1118",
         "transaction_date": "2026-11-18T15:00:00.000Z", "authorization_code": "1213",
         "payment_type_code": "VN", "response_code": 0, "installments_number": 0,
@@ -317,6 +318,7 @@ class WebpayTests(TestCase):
     DATOS = {"nombre": "Ana Pérez", "email": "ana@am.cl", "telefono": "+56911112222", "metodo_envio": "retiro"}
 
     def setUp(self):
+        cache.clear()  # el límite de checkouts por IP (N3) vive en la caché
         cat = Categoria.objects.create(nombre="Labiales")
         self.labial = Producto.objects.create(
             nombre="Labial rojo", precio_venta=4990, precio_costo=2000, stock=5, categoria=cat
@@ -349,7 +351,7 @@ class WebpayTests(TestCase):
         self.assertEqual((orden, monto), (f"AM{pedido.pk}", 9980))
         self.assertTrue(retorno.endswith(reverse("pedidos:webpay_retorno")))
         self.labial.refresh_from_db()
-        self.assertEqual(self.labial.stock, 5)  # aún no se descuenta
+        self.assertEqual(self.labial.stock, 3)  # reservado mientras se paga (M2)
 
     def test_despacho_suma_envio_y_exige_direccion(self):
         r, _ = self.pagar(metodo_envio="despacho")
@@ -468,3 +470,584 @@ class OpcionesDeCompraTests(TestCase):
         r = self.client.get(reverse("catalogo:inicio"))
         self.assertNotContains(r, 'id="opcionesCompra"')
         self.assertContains(r, 'id="pagar"')
+
+
+# ---------------------------------------------------------------------------
+# Remediación M1: Transbank nunca recibe la clave de sesión de Django
+# ---------------------------------------------------------------------------
+@override_settings(COSTO_DESPACHO=3990)
+class CompraBase(TestCase):
+    DATOS = WebpayTests.DATOS
+
+    def setUp(self):
+        cache.clear()  # el límite de checkouts por IP (N3) vive en la caché
+        cat = Categoria.objects.create(nombre="Labiales")
+        self.labial = Producto.objects.create(
+            nombre="Labial rojo", precio_venta=4990, precio_costo=2000, stock=5, categoria=cat
+        )
+
+    def agregar(self, cliente, cantidad=1, producto=None):
+        cliente.post(
+            reverse("pedidos:carrito_agregar"),
+            json.dumps({"producto_id": (producto or self.labial).pk, "cantidad": cantidad}),
+            content_type="application/json",
+        )
+
+    def pagar(self, cliente, token="tok123"):
+        crear = {"token": token, "url": "https://webpay3gint.transbank.cl/webpayserver/initTransaction"}
+        with mock.patch("pedidos.webpay.Transaction.create", return_value=crear) as m:
+            r = cliente.post(reverse("pedidos:checkout"), self.DATOS)
+        return r, m
+
+
+class M1SesionPagoTests(CompraBase):
+    def test_session_id_enviado_no_es_la_sesion_de_django(self):
+        self.agregar(self.client)
+        _, m = self.pagar(self.client)
+        pedido = Pedido.objects.get()
+        clave_sesion = self.client.session.session_key
+        cookie = self.client.cookies["sessionid"].value
+        self.assertTrue(clave_sesion)
+        _orden, session_id, _monto, _retorno = m.call_args.args
+        self.assertEqual(session_id, pedido.sesion_pago)
+        self.assertGreaterEqual(len(session_id), 40)
+        self.assertLessEqual(len(session_id), 61)  # límite de Transbank
+        for valor in m.call_args.args:
+            self.assertNotIn(clave_sesion, str(valor))
+            self.assertNotIn(cookie, str(valor))
+
+    def test_usuario_con_sesion_tampoco_comparte_su_sesion(self):
+        u = Usuario.objects.create_user(email="c@am.cl", password=CLAVE, nombre="C")
+        self.client.force_login(u)
+        self.agregar(self.client)
+        _, m = self.pagar(self.client)
+        self.assertNotIn(self.client.session.session_key, [str(a) for a in m.call_args.args])
+        self.assertEqual(Pedido.objects.get().usuario, u)  # se conserva la asociación
+
+    def test_sesion_pago_distinta_en_cada_pedido(self):
+        self.agregar(self.client)
+        self.pagar(self.client, token="t1")
+        self.agregar(self.client)
+        self.pagar(self.client, token="t2")
+        a, b = Pedido.objects.order_by("pk").values_list("sesion_pago", flat=True)
+        self.assertNotEqual(a, b)
+
+    def test_commit_con_session_id_distinto_no_se_aprueba(self):
+        self.agregar(self.client)
+        self.pagar(self.client)
+        pedido = Pedido.objects.get()
+        with mock.patch("pedidos.webpay.Transaction.commit",
+                        return_value=respuesta_commit(pedido, session_id="otra")):
+            self.client.get(reverse("pedidos:webpay_retorno"), {"token_ws": "tok123"})
+        self.assertEqual(Pedido.objects.get().estado_pago, "rechazado")
+
+    def test_retorno_desde_otro_navegador_no_da_acceso_al_comprobante(self):
+        self.agregar(self.client)
+        self.pagar(self.client)
+        pedido = Pedido.objects.get()
+        otro = self.client_class()
+        with mock.patch("pedidos.webpay.Transaction.commit", return_value=respuesta_commit(pedido)):
+            r = otro.get(reverse("pedidos:webpay_retorno"), {"token_ws": "tok123"})
+        self.assertEqual(otro.get(r.url).status_code, 404)  # ni con el token ve el comprobante
+        self.assertNotIn("_auth_user_id", otro.session)
+        self.assertEqual(self.client.get(r.url).status_code, 200)
+
+    def test_logs_y_respuestas_sin_la_clave_de_sesion(self):
+        self.agregar(self.client)
+        with self.assertLogs("pedidos.views", level="ERROR") as logs, mock.patch(
+            "pedidos.webpay.Transaction.create", side_effect=TransactionCreateError("caído")
+        ):
+            r = self.client.post(reverse("pedidos:checkout"), self.DATOS)
+        clave = self.client.session.session_key
+        self.assertNotIn(clave, "\n".join(logs.output))
+        self.assertNotIn(clave, r.content.decode())
+        r, _ = self.pagar(self.client)
+        self.assertNotIn(clave, r.content.decode())
+
+
+# ---------------------------------------------------------------------------
+# Remediación M2: reserva de stock (sin sobreventa ni stock negativo)
+# ---------------------------------------------------------------------------
+from datetime import timedelta
+
+from django.utils import timezone
+
+from . import stock
+
+
+class M2ReservaStockTests(CompraBase):
+    def setUp(self):
+        super().setUp()
+        self.labial.stock = 1
+        self.labial.save()
+
+    def stock_actual(self):
+        self.labial.refresh_from_db()
+        return self.labial.stock
+
+    def retorno(self, cliente, **datos):
+        return cliente.post(reverse("pedidos:webpay_retorno"), datos)
+
+    def test_dos_compradores_por_la_ultima_unidad(self):
+        otro = self.client_class()
+        self.agregar(self.client)
+        self.agregar(otro)  # ambos la tienen en el carrito
+        self.pagar(self.client)
+        r, m = self.pagar(otro, token="tok999")
+        # Su carrito se ajusta al stock disponible (ya reservado) y queda vacío.
+        self.assertRedirects(r, reverse("catalogo:inicio") + "?carrito=1", fetch_redirect_response=False)
+        m.assert_not_called()  # el segundo ni siquiera llega a Webpay
+        self.assertEqual(Pedido.objects.count(), 1)
+        self.assertEqual(self.stock_actual(), 0)
+
+    def test_carrera_entre_revisar_el_carrito_y_reservar(self):
+        # Otra compra se lleva la unidad justo después de revisar el carrito: la
+        # reserva (UPDATE condicional) es la que lo detecta.
+        self.agregar(self.client)
+        def otra_compra():
+            Producto.objects.filter(pk=self.labial.pk).update(stock=0)
+            return 0
+        with mock.patch("pedidos.views.stock.liberar_vencidas", side_effect=otra_compra):
+            r, m = self.pagar(self.client)
+        self.assertContains(r, "Ya no queda stock suficiente de Labial rojo")
+        m.assert_not_called()
+        self.assertFalse(Pedido.objects.exists())
+        self.assertEqual(self.stock_actual(), 0)
+
+    def test_rechazo_devuelve_la_unidad_y_otro_puede_comprarla(self):
+        otro = self.client_class()
+        self.agregar(self.client)
+        self.agregar(otro)
+        self.pagar(self.client)
+        pedido = Pedido.objects.get()
+        with mock.patch("pedidos.webpay.Transaction.commit",
+                        return_value=respuesta_commit(pedido, response_code=-1, status="FAILED")):
+            self.retorno(self.client, token_ws="tok123")
+        self.assertEqual(self.stock_actual(), 1)
+        self.pagar(otro, token="tok999")
+        self.assertEqual(self.stock_actual(), 0)
+        self.assertEqual(Pedido.objects.filter(estado_pedido="pendiente").count(), 1)
+
+    def test_anulacion_timeout_y_errores_devuelven_el_stock(self):
+        casos = [
+            lambda p: self.retorno(self.client, TBK_TOKEN="tok123", TBK_ORDEN_COMPRA=f"AM{p.pk}"),
+            lambda p: self.retorno(self.client, TBK_ORDEN_COMPRA=f"AM{p.pk}"),
+            lambda p: self.retorno(self.client, token_ws="tok123", TBK_TOKEN="tok123"),
+        ]
+        for caso in casos:
+            with self.subTest(caso=casos.index(caso)):
+                self.agregar(self.client)
+                self.pagar(self.client)
+                pedido = Pedido.objects.get(estado_pedido="pendiente")
+                self.assertEqual(self.stock_actual(), 0)
+                caso(pedido)
+                self.assertEqual(self.stock_actual(), 1)
+                self.assertFalse(Pedido.objects.get(pk=pedido.pk).stock_descontado)
+
+    def test_commit_fallido_y_create_fallido_devuelven_el_stock(self):
+        self.agregar(self.client)
+        self.pagar(self.client)
+        with mock.patch("pedidos.webpay.Transaction.commit", side_effect=TransactionCommitError("x")):
+            self.retorno(self.client, token_ws="tok123")
+        self.assertEqual(self.stock_actual(), 1)
+        self.agregar(self.client)
+        with mock.patch("pedidos.webpay.Transaction.create", side_effect=TransactionCreateError("x")):
+            self.client.post(reverse("pedidos:checkout"), self.DATOS)
+        self.assertEqual(self.stock_actual(), 1)
+
+    def test_aprobado_y_retornos_repetidos_no_descuentan_dos_veces(self):
+        self.agregar(self.client)
+        self.pagar(self.client)
+        pedido = Pedido.objects.get()
+        with mock.patch("pedidos.webpay.Transaction.commit", return_value=respuesta_commit(pedido)):
+            for _ in range(3):
+                self.retorno(self.client, token_ws="tok123")
+            self.retorno(self.client, TBK_TOKEN="tok123", TBK_ORDEN_COMPRA=f"AM{pedido.pk}")
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado_pago, "aprobado")
+        self.assertEqual(self.stock_actual(), 0)
+        self.assertEqual(HistorialInventario.objects.filter(producto=self.labial).count(), 1)
+
+    def test_reserva_vencida_se_libera_y_no_se_confirma_despues(self):
+        self.agregar(self.client)
+        self.pagar(self.client)
+        pedido = Pedido.objects.get()
+        Pedido.objects.filter(pk=pedido.pk).update(fecha_pedido=timezone.now() - timedelta(minutes=31))
+        salida = io.StringIO()
+        call_command("liberar_reservas", stdout=salida)
+        self.assertIn("1 pedido(s)", salida.getvalue())
+        self.assertEqual(self.stock_actual(), 1)
+        self.assertEqual(Pedido.objects.get().estado_pedido, "cancelado")
+        with mock.patch("pedidos.webpay.Transaction.commit") as m:
+            self.retorno(self.client, token_ws="tok123")
+        m.assert_not_called()  # sin commit Transbank no cobra
+        self.assertEqual(self.stock_actual(), 1)
+        self.assertEqual(stock.liberar_vencidas(), 0)  # idempotente
+
+    def test_reserva_reciente_no_se_libera(self):
+        self.agregar(self.client)
+        self.pagar(self.client)
+        self.assertEqual(stock.liberar_vencidas(), 0)
+        self.assertEqual(self.stock_actual(), 0)
+
+    def test_carrito_recupera_unidades_de_reservas_vencidas(self):
+        otro = self.client_class()
+        self.agregar(self.client)
+        self.pagar(self.client)
+        r = otro.post(reverse("pedidos:carrito_agregar"),
+                      json.dumps({"producto_id": self.labial.pk, "cantidad": 1}), content_type="application/json")
+        self.assertEqual(r.status_code, 409)
+        Pedido.objects.update(fecha_pedido=timezone.now() - timedelta(minutes=31))
+        r = otro.post(reverse("pedidos:carrito_agregar"),
+                      json.dumps({"producto_id": self.labial.pk, "cantidad": 1}), content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+
+    def test_eliminar_pedido_sin_pago_devuelve_stock(self):
+        self.agregar(self.client)
+        self.pagar(self.client)
+        Pedido.objects.all().delete()  # mismo camino que la acción del panel
+        self.assertEqual(self.stock_actual(), 1)
+
+    def test_eliminar_pedido_ya_cancelado_no_devuelve_dos_veces(self):
+        self.agregar(self.client)
+        self.pagar(self.client)
+        pedido = Pedido.objects.get()
+        self.retorno(self.client, TBK_TOKEN="tok123", TBK_ORDEN_COMPRA=f"AM{pedido.pk}")
+        Pedido.objects.get().delete()
+        self.assertEqual(self.stock_actual(), 1)
+
+    def test_descontar_es_todo_o_nada_y_nunca_negativo(self):
+        otro = Producto.objects.create(nombre="Base", precio_venta=1, precio_costo=1, stock=5,
+                                       categoria=self.labial.categoria)
+        with self.assertRaises(stock.StockInsuficiente):
+            stock.descontar([(otro.pk, 2, "Base"), (self.labial.pk, 2, "Labial rojo")])
+        otro.refresh_from_db()
+        self.assertEqual((otro.stock, self.stock_actual()), (5, 1))
+
+    def test_producto_desactivado_no_se_reserva(self):
+        self.agregar(self.client)
+        Producto.objects.filter(pk=self.labial.pk).update(activo=False)
+        r, m = self.pagar(self.client)
+        m.assert_not_called()
+        self.assertFalse(Pedido.objects.exists())
+
+    # Pedidos creados antes de la reserva (stock_descontado=False)
+    def pedido_antiguo(self):
+        self.agregar(self.client)
+        self.pagar(self.client)
+        pedido = Pedido.objects.get()
+        stock.liberar(pedido)  # simula un pedido anterior a la migración
+        Pedido.objects.filter(pk=pedido.pk).update(sesion_pago="")
+        pedido.refresh_from_db()
+        return pedido
+
+    def test_pedido_antiguo_descuenta_al_aprobar(self):
+        pedido = self.pedido_antiguo()
+        self.assertEqual(self.stock_actual(), 1)
+        with mock.patch("pedidos.webpay.Transaction.commit", return_value=respuesta_commit(pedido, session_id="x")):
+            self.retorno(self.client, token_ws="tok123")
+        self.assertEqual(Pedido.objects.get().estado_pago, "aprobado")
+        self.assertEqual(self.stock_actual(), 0)
+
+    def test_pedido_antiguo_sin_stock_no_se_confirma(self):
+        pedido = self.pedido_antiguo()
+        Producto.objects.filter(pk=self.labial.pk).update(stock=0)
+        with mock.patch("pedidos.webpay.Transaction.commit") as m:
+            self.retorno(self.client, token_ws="tok123")
+        m.assert_not_called()
+        pedido.refresh_from_db()
+        self.assertEqual((pedido.estado_pago, pedido.estado_pedido), ("rechazado", "cancelado"))
+        self.assertEqual(self.stock_actual(), 0)
+
+
+# ---------------------------------------------------------------------------
+# M2 con concurrencia real: solo en PostgreSQL (SQLite en memoria no admite
+# varias conexiones escribiendo a la vez en los tests).
+# ---------------------------------------------------------------------------
+import threading
+import unittest
+
+from django.db import connection
+from django.test import Client, TransactionTestCase
+
+
+@unittest.skipUnless(connection.vendor == "postgresql", "requiere PostgreSQL")
+@override_settings(COSTO_DESPACHO=3990)
+class M2ConcurrenciaPostgresTests(TransactionTestCase):
+    COMPRADORES = 8
+
+    def setUp(self):
+        cache.clear()  # el límite de checkouts por IP (N3) vive en la caché
+
+    def test_compras_simultaneas_de_la_ultima_unidad(self):
+        cat = Categoria.objects.create(nombre="Perfumes")
+        perfume = Producto.objects.create(nombre="Perfume", precio_venta=1000, precio_costo=500,
+                                          stock=1, categoria=cat)
+        clientes = [Client() for _ in range(self.COMPRADORES)]
+        for c in clientes:
+            c.post(reverse("pedidos:carrito_agregar"),
+                   json.dumps({"producto_id": perfume.pk, "cantidad": 1}), content_type="application/json")
+        barrera = threading.Barrier(self.COMPRADORES)
+        errores = []
+
+        def comprar(c):
+            from django.db import connection as conexion
+            try:
+                barrera.wait()
+                c.post(reverse("pedidos:checkout"), CompraBase.DATOS)
+            except Exception as e:  # noqa: BLE001
+                errores.append(e)
+            finally:
+                conexion.close()
+
+        crear = {"token": "tok", "url": "https://webpay3gint.transbank.cl/x"}
+        with mock.patch("pedidos.webpay.Transaction.create", return_value=crear):
+            hilos = [threading.Thread(target=comprar, args=(c,)) for c in clientes]
+            for h in hilos:
+                h.start()
+            for h in hilos:
+                h.join()
+
+        self.assertEqual(errores, [])
+        perfume.refresh_from_db()
+        self.assertEqual(perfume.stock, 0)
+        self.assertEqual(Pedido.objects.count(), 1)
+        self.assertEqual(DetallePedido.objects.aggregate(t=Sum("cantidad"))["t"], 1)
+
+    def test_descuentos_simultaneos_nunca_dejan_stock_negativo(self):
+        cat = Categoria.objects.create(nombre="Shampoo")
+        shampoo = Producto.objects.create(nombre="Shampoo", precio_venta=1000, precio_costo=500,
+                                          stock=5, categoria=cat)
+        barrera = threading.Barrier(20)
+        exitos = []
+
+        def tomar():
+            from django.db import connection as conexion
+            try:
+                barrera.wait()
+                stock.descontar([(shampoo.pk, 1, "Shampoo")])
+                exitos.append(1)
+            except stock.StockInsuficiente:
+                pass
+            finally:
+                conexion.close()
+
+        hilos = [threading.Thread(target=tomar) for _ in range(20)]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join()
+        shampoo.refresh_from_db()
+        self.assertEqual((len(exitos), shampoo.stock), (5, 0))
+
+
+from django.db.models import Sum  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# Remediación B1: comprobantes de invitado tras iniciar sesión
+# ---------------------------------------------------------------------------
+class B1ComprobanteInvitadoTests(CompraBase):
+    def test_quien_inicia_sesion_despues_no_ve_el_comprobante_del_invitado(self):
+        self.agregar(self.client)
+        self.pagar(self.client)
+        pedido = Pedido.objects.get()
+        url = reverse("pedidos:resultado", args=[pedido.pk])
+        self.assertEqual(self.client.get(url).status_code, 200)  # el invitado sí lo ve
+        Usuario.objects.create_user(email="otra@am.cl", password=CLAVE, nombre="Otra")
+        r = self.client.post(reverse("clientes:acceder"),
+                             json.dumps({"email": "otra@am.cl", "password": CLAVE}), content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_la_duena_sigue_viendo_sus_pedidos(self):
+        u = Usuario.objects.create_user(email="duena@am.cl", password=CLAVE, nombre="Dueña")
+        self.client.force_login(u)
+        self.agregar(self.client)
+        self.pagar(self.client)
+        pedido = Pedido.objects.get()
+        self.client.logout()
+        self.client.force_login(u)
+        self.assertEqual(self.client.get(reverse("pedidos:resultado", args=[pedido.pk])).status_code, 200)
+
+
+# ---------------------------------------------------------------------------
+# Remediación B3: estados de pedido/pago desde el panel y movimientos inmutables
+# ---------------------------------------------------------------------------
+class B3PedidosPanelTests(CompraBase):
+    def setUp(self):
+        super().setUp()
+        self.admin = Usuario.objects.create_superuser(email="adm@am.cl", password=CLAVE, nombre="Adm")
+        self.agregar(self.client, cantidad=2)
+        self.pagar(self.client)
+        self.pedido = Pedido.objects.get()
+        self.panel = self.client_class()
+        self.panel.force_login(self.admin)
+
+    def guardar(self, **estados):
+        datos = {"estado_pedido": self.pedido.estado_pedido, "estado_pago": self.pedido.estado_pago, **estados}
+        return self.panel.post(reverse("admin:pedidos_pedido_change", args=[self.pedido.pk]), datos)
+
+    def test_no_se_puede_marcar_pagado_un_pedido_sin_cobro(self):
+        r = self.guardar(estado_pago="aprobado", estado_pedido="pagado")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "El estado del pago lo registra Webpay")
+        self.pedido.refresh_from_db()
+        self.assertEqual(self.pedido.estado_pago, "pendiente")
+
+    def test_no_se_despacha_un_pedido_sin_pago(self):
+        r = self.guardar(estado_pedido="enviado")
+        self.assertContains(r, "solo puede quedar pendiente o cancelado")
+        self.assertEqual(Pedido.objects.get().estado_pedido, "pendiente")
+
+    def test_cancelar_desde_el_panel_devuelve_la_reserva(self):
+        self.assertEqual(Producto.objects.get().stock, 3)
+        r = self.guardar(estado_pedido="cancelado")
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(Producto.objects.get().stock, 5)
+        self.guardar(estado_pedido="cancelado")  # guardar de nuevo no devuelve dos veces
+        self.assertEqual(Producto.objects.get().stock, 5)
+
+    def test_pago_aprobado_se_puede_marcar_reembolsado(self):
+        with mock.patch("pedidos.webpay.Transaction.commit", return_value=respuesta_commit(self.pedido)):
+            self.client.get(reverse("pedidos:webpay_retorno"), {"token_ws": "tok123"})
+        self.pedido.refresh_from_db()
+        r = self.guardar(estado_pago="reembolsado")
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(Pedido.objects.get().estado_pago, "reembolsado")
+        r = self.guardar(estado_pago="aprobado")  # no se vuelve atrás
+        self.pedido.refresh_from_db()
+        self.assertEqual(self.pedido.estado_pago, "reembolsado")
+
+    def test_movimientos_financieros_no_se_modifican_ni_se_borran(self):
+        m = MovimientoFinanciero.objects.create(tipo="ingreso", categoria="Venta", monto=100)
+        self.panel.post(reverse("admin:pedidos_movimientofinanciero_change", args=[m.pk]),
+                        {"tipo": "egreso", "categoria": "x", "monto": "999999"})
+        m.refresh_from_db()
+        self.assertEqual(m.monto, 100)
+        r = self.panel.post(reverse("admin:pedidos_movimientofinanciero_delete", args=[m.pk]), {"post": "yes"})
+        self.assertEqual(r.status_code, 403)
+        # Añadir un gasto sigue permitido.
+        self.panel.post(reverse("admin:pedidos_movimientofinanciero_add"),
+                        {"tipo": "egreso", "categoria": "Arriendo", "monto": "1000", "descripcion": ""})
+        self.assertTrue(MovimientoFinanciero.objects.filter(categoria="Arriendo").exists())
+
+
+class EstadoDesdeLaListaTests(TestCase):
+    """En la lista, un botón según el método de envío (retiro → Entregado; despacho →
+    Enviado → Entregado), con ventana de confirmación y validado en el servidor."""
+
+    def setUp(self):
+        self.admin = Usuario.objects.create_superuser(email="lista@am.cl", password=CLAVE, nombre="L")
+        self.client.force_login(self.admin)
+        self.despacho = Pedido.objects.create(nombre_comprador="Ana", email_comprador="a@am.cl", metodo_envio="despacho",
+                                              estado_pago="aprobado", estado_pedido="listo", total=1)
+        self.retiro = Pedido.objects.create(nombre_comprador="Cata", email_comprador="c@am.cl", metodo_envio="retiro",
+                                            estado_pago="aprobado", estado_pedido="listo", total=1)
+        self.sin_pago = Pedido.objects.create(nombre_comprador="Bea", email_comprador="b@am.cl", metodo_envio="retiro",
+                                              estado_pago="pendiente", estado_pedido="pendiente", total=1)
+
+    def avanzar(self, pedido, estado):
+        return self.client.post(reverse("admin:pedidos_pedido_avanzar", args=[pedido.pk]),
+                                {"estado": estado, "volver": reverse("admin:pedidos_pedido_changelist") + "?o=1"})
+
+    def test_la_lista_muestra_botones_y_no_desplegable(self):
+        r = self.client.get(reverse("admin:pedidos_pedido_changelist"))
+        self.assertNotContains(r, 'name="form-0-estado_pedido"')
+        self.assertContains(r, "Marcar entregado")
+        self.assertContains(r, "Marcar enviado")
+        self.assertContains(r, "¿Seguro que quieres marcar el pedido #%d" % self.retiro.pk)
+
+    def test_retiro_en_tienda_pasa_directo_a_entregado(self):
+        r = self.avanzar(self.retiro, "entregado")
+        self.assertRedirects(r, reverse("admin:pedidos_pedido_changelist") + "?o=1", fetch_redirect_response=False)
+        self.retiro.refresh_from_db()
+        self.assertEqual(self.retiro.estado_pedido, "entregado")
+        self.assertIsNone(self.retiro.siguiente_estado_entrega)
+
+    def test_despacho_pasa_por_enviado_y_luego_entregado(self):
+        self.assertEqual(self.avanzar(self.despacho, "entregado").status_code, 302)
+        self.despacho.refresh_from_db()
+        self.assertEqual(self.despacho.estado_pedido, "listo")  # no se salta Enviado
+        for estado in ("enviado", "entregado"):
+            self.avanzar(self.despacho, estado)
+            self.despacho.refresh_from_db()
+            self.assertEqual(self.despacho.estado_pedido, estado)
+
+    def test_no_avanza_pedidos_sin_pago_ni_por_get(self):
+        self.avanzar(self.sin_pago, "entregado")
+        self.sin_pago.refresh_from_db()
+        self.assertEqual(self.sin_pago.estado_pedido, "pendiente")
+        r = self.client.get(reverse("admin:pedidos_pedido_avanzar", args=[self.retiro.pk]))
+        self.assertEqual(r.status_code, 405)
+
+    def test_volver_externo_se_ignora(self):
+        r = self.client.post(reverse("admin:pedidos_pedido_avanzar", args=[self.retiro.pk]),
+                             {"estado": "entregado", "volver": "https://malo.example/"})
+        self.assertRedirects(r, reverse("admin:pedidos_pedido_changelist"), fetch_redirect_response=False)
+
+
+
+class FiltrosConEmbudoTests(TestCase):
+    """Los filtros de las listas del panel se abren con el botón del embudo."""
+
+    def setUp(self):
+        self.client.force_login(Usuario.objects.create_superuser(email="filtros@am.cl", password=CLAVE, nombre="F"))
+
+    def test_lista_con_boton_embudo_y_ventana(self):
+        url = reverse("admin:pedidos_pedido_changelist")
+        r = self.client.get(url)
+        self.assertContains(r, 'class="btn-filtros"')
+        self.assertContains(r, 'id="ventanaFiltros"')
+        self.assertContains(r, "js/admin_filtros.js")
+        self.assertContains(r, 'data-params="metodo_envio__exact')  # desplegable por filtro
+        html = r.content.decode()
+        self.assertLess(html.index('type="submit" value="Buscar"'), html.index('class="btn-filtros'))
+        self.assertNotContains(r, "Quitar filtros")
+
+    def test_filtro_activo_marca_el_boton(self):
+        r = self.client.get(reverse("admin:pedidos_pedido_changelist") + "?metodo_envio__exact=retiro")
+        self.assertContains(r, 'class="btn-filtros activo"')
+        self.assertContains(r, "Quitar filtros")
+
+
+# ---------------------------------------------------------------------------
+# Auditoría 2026-12-14, N3: límite de checkouts por IP (reservas sin pagar)
+# ---------------------------------------------------------------------------
+from . import views as vistas_pedidos  # noqa: E402
+
+
+class N3LimiteCheckoutTests(CompraBase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.labial.stock = 50
+        self.labial.save()
+
+    def checkout(self, ip):
+        cliente = Client(REMOTE_ADDR=ip)
+        self.agregar(cliente)
+        crear = {"token": "tok", "url": "https://webpay3gint.transbank.cl/webpayserver/initTransaction"}
+        with mock.patch("pedidos.webpay.Transaction.create", return_value=crear):
+            return cliente.post(reverse("pedidos:checkout"), self.DATOS)
+
+    def test_bloquea_reservas_masivas_desde_una_ip(self):
+        for _ in range(vistas_pedidos.MAX_CHECKOUTS_IP):
+            self.assertContains(self.checkout("10.0.0.1"), "token_ws")
+        r = self.checkout("10.0.0.1")
+        self.assertContains(r, "demasiados pagos seguidos")
+        self.assertEqual(Pedido.objects.count(), vistas_pedidos.MAX_CHECKOUTS_IP)
+        self.labial.refresh_from_db()
+        self.assertEqual(self.labial.stock, 50 - vistas_pedidos.MAX_CHECKOUTS_IP)  # no reservó más
+
+    def test_otra_ip_puede_comprar(self):
+        for _ in range(vistas_pedidos.MAX_CHECKOUTS_IP):
+            self.checkout("10.0.0.1")
+        self.assertContains(self.checkout("10.0.0.2"), "token_ws")
+
+    def test_formulario_invalido_no_cuenta(self):
+        cliente = Client(REMOTE_ADDR="10.0.0.3")
+        self.agregar(cliente)
+        for _ in range(vistas_pedidos.MAX_CHECKOUTS_IP + 2):
+            cliente.post(reverse("pedidos:checkout"), {**self.DATOS, "email": "no-es-correo"})
+        self.assertContains(self.checkout("10.0.0.3"), "token_ws")

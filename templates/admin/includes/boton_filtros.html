@@ -1,0 +1,9 @@
+{# Botón del embudo que abre la ventana de filtros (js/admin_filtros.js). #}
+<button type="button" class="btn-filtros{% if cl.has_active_filters %} activo{% endif %}"
+        aria-controls="ventanaFiltros" aria-haspopup="dialog">
+  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+    <path d="M3 4h18l-7 8.5V19l-4 2v-8.5L3 4z" fill="currentColor"/>
+  </svg>
+  <span>Filtros</span>
+  <b class="cuenta-filtros" hidden></b>
+</button>

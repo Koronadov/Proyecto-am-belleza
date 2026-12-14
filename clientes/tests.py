@@ -275,3 +275,232 @@ class InicioPanelTests(TestCase):
         r = self.client.get("/admin/catalogo/producto/add/")
         self.assertContains(r, "Guarda los cambios y vuelve a la lista.")
         self.assertContains(r, 'name="_save"')
+
+
+# ---------------------------------------------------------------------------
+# Remediación B2: límites de intentos de inicio de sesión y de registro
+# ---------------------------------------------------------------------------
+from . import views as vistas_clientes
+
+
+class B2LimitesTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        Usuario.objects.create_user(email="ana@am.cl", password=CLAVE, nombre="Ana")
+        Usuario.objects.create_user(email="bea@am.cl", password=CLAVE, nombre="Bea")
+
+    def acceder(self, email, password, ip="10.0.0.1"):
+        return self.client.post(reverse("clientes:acceder"), json.dumps({"email": email, "password": password}),
+                                content_type="application/json", REMOTE_ADDR=ip)
+
+    def test_ataque_distribuido_contra_un_correo(self):
+        for i in range(vistas_clientes.MAX_INTENTOS_CORREO):
+            self.acceder("ana@am.cl", "mala", ip=f"10.0.1.{i}")  # una IP distinta cada vez
+        self.assertEqual(self.acceder("ana@am.cl", CLAVE, ip="10.0.2.1").status_code, 429)
+        self.assertEqual(self.acceder("bea@am.cl", CLAVE, ip="10.0.2.1").status_code, 200)
+
+    def test_password_spraying_desde_una_ip(self):
+        for i in range(vistas_clientes.MAX_INTENTOS_IP):
+            self.acceder(f"usuario{i}@am.cl", "Verano2026")  # muchos correos, misma IP
+        self.assertEqual(self.acceder("bea@am.cl", CLAVE).status_code, 429)
+        self.assertEqual(self.acceder("bea@am.cl", CLAVE, ip="10.9.9.9").status_code, 200)
+
+    def test_correo_en_mayusculas_cuenta_igual(self):
+        for _ in range(vistas_clientes.MAX_INTENTOS):
+            self.acceder("ANA@am.cl", "mala")
+        self.assertEqual(self.acceder("ana@am.cl", CLAVE).status_code, 429)
+
+    def test_login_correcto_reinicia_los_contadores_del_correo(self):
+        for _ in range(vistas_clientes.MAX_INTENTOS - 1):
+            self.acceder("ana@am.cl", "mala")
+        self.assertEqual(self.acceder("ana@am.cl", CLAVE).status_code, 200)
+        self.client.post(reverse("clientes:salir"))
+        self.acceder("ana@am.cl", "mala")
+        self.assertEqual(self.acceder("ana@am.cl", CLAVE).status_code, 200)
+
+    def test_registro_limitado_por_ip(self):
+        for i in range(vistas_clientes.MAX_REGISTROS_IP):
+            self.client.post(reverse("clientes:registro"),
+                             json.dumps({"nombre": "X", "email": f"x{i}@am.cl", "password": CLAVE}),
+                             content_type="application/json", REMOTE_ADDR="10.0.0.5")
+            self.client.logout()
+        r = self.client.post(reverse("clientes:registro"),
+                             json.dumps({"nombre": "X", "email": "ana@am.cl", "password": CLAVE}),
+                             content_type="application/json", REMOTE_ADDR="10.0.0.5")
+        self.assertEqual(r.status_code, 429)
+        self.assertNotIn("Ya existe", r.json()["error"])  # ya no sirve para enumerar
+
+
+# ---------------------------------------------------------------------------
+# Remediación B3: una Administradora no administra superusuarios
+# ---------------------------------------------------------------------------
+from django.contrib.auth.models import Group
+
+from .models import ADMINISTRADORA
+
+
+class B3SuperusuariosTests(TestCase):
+    def setUp(self):
+        self.super = Usuario.objects.create_superuser(email="root@am.cl", password=CLAVE, nombre="Root")
+        self.adm = Usuario.objects.create_user(email="adm@am.cl", password=CLAVE, nombre="Adm", is_staff=True)
+        grupo, _ = Group.objects.get_or_create(name=ADMINISTRADORA)
+        from django.contrib.auth.models import Permission
+        grupo.permissions.set(Permission.objects.all())
+        self.adm.groups.add(grupo)
+        self.client.force_login(self.adm)
+
+    def test_no_ve_ni_edita_superusuarios(self):
+        lista = self.client.get(reverse("admin:clientes_usuario_changelist"))
+        self.assertNotContains(lista, "root@am.cl")
+        self.assertContains(lista, "adm@am.cl")
+        r = self.client.get(reverse("admin:clientes_usuario_change", args=[self.super.pk]))
+        self.assertNotEqual(r.status_code, 200)
+        r = self.client.post(f"/admin/clientes/usuario/{self.super.pk}/password/",
+                             {"password1": "Nueva.Clave.2026", "password2": "Nueva.Clave.2026"})
+        self.assertNotEqual(r.status_code, 302)
+        self.super.refresh_from_db()
+        self.assertTrue(self.super.check_password(CLAVE))
+
+    def test_superusuario_si_ve_a_todos(self):
+        self.client.force_login(self.super)
+        self.assertContains(self.client.get(reverse("admin:clientes_usuario_changelist")), "root@am.cl")
+
+
+# ---------------------------------------------------------------------------
+# Auditoría 2026-12-14
+# N1: /admin/login/ comparte el límite de intentos con la tienda
+# N2: IP real del cliente detrás de un proxy de confianza
+# N4: las sesiones del panel expiran antes que las de las clientas
+# ---------------------------------------------------------------------------
+from django.test import override_settings
+
+from . import limites
+
+
+class N1LimiteLoginPanelTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = Usuario.objects.create_superuser(email="jefa@am.cl", password=CLAVE, nombre="Jefa")
+
+    def login_panel(self, password, ip="10.0.0.1"):
+        return self.client.post(reverse("admin:login"), {"username": "jefa@am.cl", "password": password},
+                                REMOTE_ADDR=ip)
+
+    def acceder_tienda(self, password, ip="10.0.0.1"):
+        return self.client.post(reverse("clientes:acceder"),
+                                json.dumps({"email": "jefa@am.cl", "password": password}),
+                                content_type="application/json", REMOTE_ADDR=ip)
+
+    def esta_dentro(self):
+        return "_auth_user_id" in self.client.session
+
+    def test_panel_bloquea_tras_los_intentos_fallidos(self):
+        for _ in range(limites.MAX_INTENTOS):
+            self.assertEqual(self.login_panel("mala").status_code, 200)
+        r = self.login_panel(CLAVE)  # contraseña correcta, pero bloqueada
+        self.assertContains(r, "Demasiados intentos")
+        self.assertFalse(self.esta_dentro())
+
+    def test_bloqueo_de_la_tienda_vale_en_el_panel(self):
+        for _ in range(limites.MAX_INTENTOS):
+            self.acceder_tienda("mala")
+        self.assertContains(self.login_panel(CLAVE), "Demasiados intentos")
+        self.assertFalse(self.esta_dentro())
+
+    def test_bloqueo_del_panel_vale_en_la_tienda(self):
+        for _ in range(limites.MAX_INTENTOS):
+            self.login_panel("mala")
+        self.assertEqual(self.acceder_tienda(CLAVE).status_code, 429)
+
+    def test_ataque_distribuido_contra_el_panel(self):
+        for i in range(limites.MAX_INTENTOS_CORREO):
+            self.login_panel("mala", ip=f"10.0.1.{i}")
+        self.assertContains(self.login_panel(CLAVE, ip="10.0.2.1"), "Demasiados intentos")
+
+    def test_login_correcto_en_el_panel_reinicia_el_contador(self):
+        for _ in range(limites.MAX_INTENTOS - 1):
+            self.login_panel("mala")
+        self.assertEqual(self.login_panel(CLAVE).status_code, 302)
+        self.assertTrue(self.esta_dentro())
+        self.client.logout()
+        self.login_panel("mala")
+        self.assertEqual(self.login_panel(CLAVE).status_code, 302)
+
+    def test_cuenta_sin_acceso_al_panel_cuenta_como_fallo(self):
+        Usuario.objects.create_user(email="clienta@am.cl", password=CLAVE, nombre="C")
+        for _ in range(limites.MAX_INTENTOS):
+            self.client.post(reverse("admin:login"), {"username": "clienta@am.cl", "password": CLAVE},
+                             REMOTE_ADDR="10.0.0.1")
+        r = self.client.post(reverse("clientes:acceder"),
+                             json.dumps({"email": "clienta@am.cl", "password": CLAVE}),
+                             content_type="application/json", REMOTE_ADDR="10.0.0.1")
+        self.assertEqual(r.status_code, 429)
+
+
+class N2IpClienteTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def peticion(self, remota, reenviada=None):
+        from django.test import RequestFactory
+
+        extra = {"REMOTE_ADDR": remota}
+        if reenviada is not None:
+            extra["HTTP_X_FORWARDED_FOR"] = reenviada
+        return RequestFactory().get("/", **extra)
+
+    def test_sin_proxy_se_ignora_x_forwarded_for(self):
+        # Un atacante no puede cambiar de «IP» enviando la cabecera.
+        self.assertEqual(limites.ip_cliente(self.peticion("203.0.113.9", "1.2.3.4")), "203.0.113.9")
+
+    @override_settings(PROXIES_DE_CONFIANZA=1)
+    def test_con_un_proxy_usa_la_ip_que_agrega_el_proxy(self):
+        # El cliente envía «1.2.3.4» falso; nginx agrega la IP real al final.
+        r = self.peticion("127.0.0.1", "1.2.3.4, 198.51.100.7")
+        self.assertEqual(limites.ip_cliente(r), "198.51.100.7")
+
+    @override_settings(PROXIES_DE_CONFIANZA=2)
+    def test_con_dos_proxies(self):
+        r = self.peticion("10.0.0.2", "1.2.3.4, 198.51.100.7, 10.0.0.1")
+        self.assertEqual(limites.ip_cliente(r), "198.51.100.7")
+
+    @override_settings(PROXIES_DE_CONFIANZA=1)
+    def test_con_proxy_pero_sin_cabecera_usa_remote_addr(self):
+        self.assertEqual(limites.ip_cliente(self.peticion("127.0.0.1")), "127.0.0.1")
+
+    @override_settings(PROXIES_DE_CONFIANZA=1)
+    def test_contadores_por_ip_real_detras_del_proxy(self):
+        Usuario.objects.create_user(email="ana@am.cl", password=CLAVE, nombre="Ana")
+        for i in range(limites.MAX_INTENTOS_IP):
+            self.client.post(reverse("clientes:acceder"),
+                             json.dumps({"email": f"u{i}@am.cl", "password": "x"}),
+                             content_type="application/json",
+                             REMOTE_ADDR="127.0.0.1", HTTP_X_FORWARDED_FOR="198.51.100.7")
+        # La IP atacante queda bloqueada, pero no el resto de las clientas (mismo proxy).
+        r = self.client.post(reverse("clientes:acceder"),
+                             json.dumps({"email": "ana@am.cl", "password": CLAVE}),
+                             content_type="application/json",
+                             REMOTE_ADDR="127.0.0.1", HTTP_X_FORWARDED_FOR="198.51.100.8")
+        self.assertEqual(r.status_code, 200)
+
+
+class N4SesionPersonalTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def entrar(self, email, staff):
+        crear = Usuario.objects.create_superuser if staff else Usuario.objects.create_user
+        crear(email=email, password=CLAVE, nombre="X")
+        self.client.post(reverse("clientes:acceder"), json.dumps({"email": email, "password": CLAVE}),
+                         content_type="application/json")
+        return self.client.session
+
+    @override_settings(SESION_PERSONAL_SEGUNDOS=3600)
+    def test_sesion_del_personal_expira_antes(self):
+        self.assertEqual(self.entrar("jefa@am.cl", staff=True).get_expiry_age(), 3600)
+
+    @override_settings(SESION_PERSONAL_SEGUNDOS=3600)
+    def test_sesion_de_clienta_sin_cambios(self):
+        from django.conf import settings
+
+        self.assertEqual(self.entrar("ana@am.cl", staff=False).get_expiry_age(), settings.SESSION_COOKIE_AGE)

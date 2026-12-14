@@ -12,6 +12,9 @@ env/
 # Django
 *.log
 db.sqlite3
+# Ninguna base SQLite al repositorio (auditoría M5). demo.sqlite3 sigue versionada
+# hasta decidir si se saca del índice y del historial.
+*.sqlite3
 /staticfiles/
 /media/
 local_settings.py

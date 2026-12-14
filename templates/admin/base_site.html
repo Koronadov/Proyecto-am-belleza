@@ -13,7 +13,7 @@
 
 {% block extrastyle %}{{ block.super }}
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Playfair+Display&display=swap">
-<link rel="stylesheet" href="{% static 'css/admin.css' %}">
+<link rel="stylesheet" href="{% static 'css/admin.css' %}?v=3">{# ?v= obliga a recargar el CSS tras cambios #}
 {% endblock %}
 
 {% block branding %}
@@ -24,21 +24,15 @@
 {% block welcome-msg %}<span class="saludo">Hola, <b>{% firstof user.get_short_name user.get_username %}</b></span>{% endblock %}
 
 {% block userlinks %}
-  {% include "admin/includes/boton_ayuda.html" with url=site_url texto="Ver tienda" clase="claro" posicion="abajo" ayuda="Abre la tienda tal como la ven las clientas." %}
+  {# Botones del encabezado sin «?»: se explican solos. #}
+  <a class="btn claro" href="{{ site_url }}">Ver tienda</a>
   {% if user.has_usable_password %}
-    {% url 'admin:password_change' as password_change_url %}
-    {% include "admin/includes/boton_ayuda.html" with url=password_change_url texto="Contraseña" clase="claro" posicion="abajo" ayuda="Cambia la contraseña con la que entras al panel." %}
+    <a class="btn claro" href="{% url 'admin:password_change' %}">Contraseña</a>
   {% endif %}
-  <span class="con-ayuda abajo" data-ayuda="Cambia los colores entre modo día (claro) y modo noche (oscuro).">
-    {% include "partials/boton_tema.html" %}
-    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: cambia entre modo día y modo noche">?</span>
-  </span>
-  <span class="con-ayuda abajo" data-ayuda="Cierra tu sesión. Úsalo si compartes el computador.">
-    <form id="logout-form" method="post" action="{% url 'admin:logout' %}">{% csrf_token %}
-      <button type="submit" class="btn negro">Salir</button>
-    </form>
-    <span class="ayuda" tabindex="0" role="note" aria-label="Ayuda: cierra tu sesión">?</span>
-  </span>
+  {% include "partials/boton_tema.html" %}
+  <form id="logout-form" method="post" action="{% url 'admin:logout' %}">{% csrf_token %}
+    <button type="submit" class="btn negro">Salir</button>
+  </form>
 {% endblock %}
 
 {% block nav-global %}

@@ -86,7 +86,12 @@ class UsuarioAdmin(UserAdmin):
     )
 
     def get_queryset(self, request):
-        return super().get_queryset(request).filter(is_staff=True).prefetch_related("groups")
+        qs = super().get_queryset(request).filter(is_staff=True).prefetch_related("groups")
+        if not request.user.is_superuser:
+            # Una Administradora no ve ni puede cambiar la contraseña, el rol o el
+            # estado de un superusuario (también vale para la URL directa).
+            qs = qs.exclude(is_superuser=True)
+        return qs
 
     @admin.display(description="rol")
     def rol(self, obj):

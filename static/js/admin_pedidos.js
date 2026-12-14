@@ -119,3 +119,81 @@
     if (b) { e.preventDefault(); abrir(b); }
   });
 })();
+
+// Panel › Pedidos (lista): botón «Marcar entregado» / «Marcar enviado».
+// Antes de cambiar el estado muestra una ventana de advertencia «¿Seguro…?», con el
+// mismo diseño que la de «Ver productos». Al confirmar se envía un POST normal y la
+// página vuelve a la lista con el mensaje de Django.
+(function () {
+  const csrf = () => (document.querySelector('[name=csrfmiddlewaretoken]') || {}).value || '';
+  let ventana, botonOrigen;
+
+  function crear() {
+    ventana = document.createElement('div');
+    ventana.className = 'ventana-productos ventana-confirmar';
+    ventana.innerHTML = `<div class="caja-productos" role="alertdialog" aria-modal="true"
+          aria-labelledby="tituloConfirmar" aria-describedby="preguntaConfirmar">
+        <h3 id="tituloConfirmar"><span class="icono-advertencia" aria-hidden="true">!</span> Confirmar cambio</h3>
+        <p id="preguntaConfirmar" class="pregunta-confirmar"></p>
+        <p class="detalle-confirmar"></p>
+        <p class="alerta-confirmar"></p>
+        <p class="estado-productos">Este cambio no se puede deshacer desde la lista.</p>
+        <div class="botones-confirmar">
+          <button type="button" class="cerrar-productos no-confirmar">Cancelar</button>
+          <button type="button" class="si-confirmar"></button>
+        </div>
+      </div>`;
+    document.body.appendChild(ventana);
+    ventana.addEventListener('click', e => {
+      if (e.target === ventana || e.target.closest('.no-confirmar')) cerrar();
+      if (e.target.closest('.si-confirmar')) confirmar(e.target.closest('.si-confirmar'));
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && ventana.classList.contains('abierta')) cerrar();
+    });
+  }
+
+  function abrir(boton) {
+    if (!ventana) crear();
+    botonOrigen = boton;
+    const d = boton.dataset;
+    ventana.querySelector('.pregunta-confirmar').textContent = d.pregunta;
+    ventana.querySelector('.detalle-confirmar').textContent = d.detalle || '';
+    const alerta = ventana.querySelector('.alerta-confirmar');
+    alerta.textContent = d.alerta || '';
+    alerta.hidden = !d.alerta;
+    const si = ventana.querySelector('.si-confirmar');
+    si.textContent = `Sí, marcar ${d.nombre.toLowerCase()}`;
+    si.disabled = false;
+    ventana.classList.add('abierta');
+    ventana.querySelector('.no-confirmar').focus();
+  }
+
+  function confirmar(si) {
+    si.disabled = true;
+    const f = document.createElement('form');
+    f.method = 'post';
+    f.action = botonOrigen.dataset.url;
+    for (const [k, v] of Object.entries({
+      csrfmiddlewaretoken: csrf(),
+      estado: botonOrigen.dataset.estado,
+      volver: location.pathname + location.search,
+    })) {
+      const i = document.createElement('input');
+      i.type = 'hidden'; i.name = k; i.value = v;
+      f.appendChild(i);
+    }
+    document.body.appendChild(f);
+    f.submit();
+  }
+
+  function cerrar() {
+    ventana.classList.remove('abierta');
+    if (botonOrigen) botonOrigen.focus();
+  }
+
+  document.addEventListener('click', e => {
+    const b = e.target.closest('.btn-avanzar');
+    if (b) { e.preventDefault(); abrir(b); }
+  });
+})();
